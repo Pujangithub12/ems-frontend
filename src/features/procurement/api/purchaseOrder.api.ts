@@ -69,6 +69,11 @@ export async function editPurchaseOrderItem(
   return res.data.purchaseOrder;
 }
 
+/** DELETE a whole purchase order (super admins, or people given delete access). */
+export async function deletePurchaseOrder(id: number): Promise<void> {
+  await api.delete(`/api/purchase-orders/${id}`);
+}
+
 /** DELETE one line item from a purchase order. */
 export async function deletePurchaseOrderItem(id: number, itemId: number): Promise<PurchaseOrder> {
   const res = await api.delete<{ purchaseOrder: PurchaseOrder }>(`/api/purchase-orders/${id}/items/${itemId}`);

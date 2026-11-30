@@ -516,6 +516,10 @@ export type PurchaseOrder = {
   myAccess?: "view" | "edit";
   /** Only on the detail response: what the caller may do with this PO. */
   access?: { canEdit: boolean };
+  /** Only on the org-wide list: whether the caller may delete purchase orders. */
+  canDelete?: boolean;
+  /** Only on list rows: what would be deleted together with this PO. */
+  _count?: { proformaInvoices: number; goodsReceipts: number; payments: number };
   vendor?: Vendor | null;
   vendorId?: number | null;
   project?: { id: number; name: string } | null;

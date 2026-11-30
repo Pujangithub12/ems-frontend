@@ -43,6 +43,8 @@ export type Organization = {
   signatureImagePath?: string | null;
   stampImagePath?: string | null;
   logoImagePath?: string | null;
+  /** The default organization, whose dashboard is the cross-organization portal. */
+  isPortal?: boolean;
   createdAt: string;
 };
 

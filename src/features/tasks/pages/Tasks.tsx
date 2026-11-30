@@ -11,6 +11,8 @@ import {
 } from "lucide-react";
 import { useTasks } from "../hooks/useTasks";
 import { useAuth } from "../../../context/AuthProvider";
+import { useOrganizationId } from "../../../hooks/useOrganizationId";
+import PortalTasks from "../../portal/pages/PortalTasks";
 import AssignedTasks from "./AssignedTasks"; // default tab — loaded up front
 // The other two tabs are only downloaded when first opened.
 const MyTasks = lazy(() => import("./MyTasks"));
@@ -24,7 +26,7 @@ const TABS: { key: TabKey; label: string; icon: React.ElementType }[] = [
   { key: "completed", label: "Completed", icon: CheckCircle2 },
 ];
 
-const TasksPage: React.FC = () => {
+const OrganizationTasksPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabKey>("assigned");
   const { user } = useAuth();
 
@@ -168,6 +170,14 @@ const TasksPage: React.FC = () => {
       </div>
     </div>
   );
+};
+
+/** In the portal (default organization) the Tasks page first shows the user's tasks from every organization. */
+const TasksPage: React.FC = () => {
+  const wsId = useOrganizationId();
+  const { organizations } = useAuth();
+  const isPortal = organizations.some((o) => o?.id === wsId && o.isPortal);
+  return isPortal ? <PortalTasks ownTasks={<OrganizationTasksPage />} /> : <OrganizationTasksPage />;
 };
 
 export default TasksPage;

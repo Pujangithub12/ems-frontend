@@ -10,14 +10,17 @@ import {
   Plus,
   Pencil,
   ShieldCheck,
+  Trash2,
   X,
 } from "lucide-react";
 import { useAuth } from "../../../context/AuthProvider";
 import { getErrorMessage } from "../../../lib/errors";
-import { PurchaseOrderStatus, PurchaseType } from "../../../types";
+import ConfirmationModal from "../../../components/ConfirmationModal";
+import { PurchaseOrder, PurchaseOrderStatus, PurchaseType } from "../../../types";
 import {
   useOrganizationPurchaseOrdersQuery,
   useCreatePurchaseOrderMutation,
+  useDeletePurchaseOrderMutation,
 } from "../hooks/usePurchaseOrder";
 import { useProjects } from "../../projects/hooks/useProjects";
 import VendorField from "../../inventory/components/VendorField";
@@ -201,6 +204,23 @@ const CreatePurchaseOrderModal: React.FC<{ onClose: () => void; onCreated: () =>
   );
 };
 
+/** Deleting a PO also deletes what was recorded under it — spell that out before it happens. */
+function deleteWarning(o: PurchaseOrder): string {
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const parts: string[] = [];
+  if (o.items.length) parts.push(plural(o.items.length, "line item"));
+  if (o._count?.proformaInvoices) parts.push(plural(o._count.proformaInvoices, "proforma invoice"));
+  if (o.shipment) parts.push("its shipment");
+  if (o._count?.goodsReceipts) parts.push(plural(o._count.goodsReceipts, "goods receipt"));
+  if (o._count?.payments) parts.push(plural(o._count.payments, "payment"));
+  return (
+    `Delete purchase order ${o.poNumber || `#${o.id}`}${o.vendor?.name ? ` (${o.vendor.name})` : ""}? ` +
+    (parts.length ? `This also deletes ${parts.join(", ")}. ` : "") +
+    (o._count?.goodsReceipts ? "Stock already received into Inventory is not removed. " : "") +
+    "This can't be undone."
+  );
+}
+
 /**
  * Purchase Orders (procurement pipeline v2, step 3) — a single org-wide table.
  * Purchase Orders are created directly here (project is optional, vendor picked up front, no
@@ -225,6 +245,21 @@ const PurchaseOrdersPage: React.FC = () => {
   const [selectedPoId, setSelectedPoId] = useState<number | null>(null);
   const [accessOpen, setAccessOpen] = useState(false);
   const [showExport, setShowExport] = useState(false);
+  const deleteMutation = useDeletePurchaseOrderMutation();
+  const [deleting, setDeleting] = useState<PurchaseOrder | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const confirmDelete = async () => {
+    if (!deleting) return;
+    setDeleteError(null);
+    try {
+      await deleteMutation.mutateAsync(deleting.id);
+    } catch (err) {
+      setDeleteError(getErrorMessage(err, "Failed to delete the purchase order."));
+    } finally {
+      setDeleting(null);
+    }
+  };
 
   const refresh = async () => {
     setRefreshing(true);
@@ -360,6 +395,10 @@ const PurchaseOrdersPage: React.FC = () => {
               </div>
             </div>
 
+            {deleteError && (
+              <div className="px-3 py-2 text-[12px] text-red-700 bg-red-50 border border-red-200 rounded-lg">{deleteError}</div>
+            )}
+
             <div className="flex-1 min-w-0 overflow-hidden bg-white border rounded-xl shadow-md border-slate-200">
               {filtered.length === 0 ? (
                 <div className="flex flex-col items-center justify-center py-16 text-center">
@@ -411,7 +450,7 @@ const PurchaseOrdersPage: React.FC = () => {
                           <td className="px-3 py-3 text-right text-slate-700 whitespace-nowrap">{formatPoMoney(totals.subTotal, o.currency)}</td>
                           <td className="px-3 py-3 text-right text-slate-700 whitespace-nowrap">{formatPoMoney(totals.vat, o.currency)}</td>
                           <td className="px-3 py-3 font-semibold text-right text-slate-900 whitespace-nowrap">{formatPoMoney(totals.grandTotal, o.currency)}</td>
-                          <td className="px-3 py-3 text-right">
+                          <td className="px-3 py-3 text-right whitespace-nowrap">
                             {Number(o.createdBy?.id) === Number(user?.id) && (
                               <button
                                 onClick={(e) => {
@@ -422,6 +461,19 @@ const PurchaseOrdersPage: React.FC = () => {
                                 className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded text-slate-500 hover:bg-slate-100 hover:text-blue-900 transition-colors"
                               >
                                 <Pencil size={12} /> Edit
+                              </button>
+                            )}
+                            {o.canDelete && (
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setDeleteError(null);
+                                  setDeleting(o);
+                                }}
+                                title="Delete"
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded text-slate-500 hover:bg-red-50 hover:text-red-700 transition-colors"
+                              >
+                                <Trash2 size={12} /> Delete
                               </button>
                             )}
                           </td>
@@ -452,6 +504,14 @@ const PurchaseOrdersPage: React.FC = () => {
         />
       )}
 
+      <ConfirmationModal
+        isOpen={!!deleting}
+        onClose={() => setDeleting(null)}
+        onConfirm={confirmDelete}
+        title="Delete purchase order"
+        message={deleting ? deleteWarning(deleting) : ""}
+        isLoading={deleteMutation.isPending}
+      />
       {accessOpen && <AccessManagementModal page="purchase-orders" onClose={() => setAccessOpen(false)} />}
       {showExport && (
         <PurchaseOrderExportModal orders={orders} initialProjectId={projectFilter} onClose={() => setShowExport(false)} />
