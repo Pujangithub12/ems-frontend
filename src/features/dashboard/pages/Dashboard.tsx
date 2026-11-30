@@ -11,6 +11,8 @@ import { useTasks } from "../../tasks/hooks/useTasks";
 import { useLeaveRequests } from "../../approvals/hooks/useLeaveRequests";
 import { useSiteVisitRequests } from "../../approvals/hooks/useSiteVisitRequests";
 import { useDashboard } from "../hooks/useDashboard";
+import { useOrganizationId } from "../../../hooks/useOrganizationId";
+import PortalDashboard from "../../portal/pages/PortalDashboard";
 import { useEvents } from "../../calendar/hooks/useEvents";
 import { daysRemainingLabel, getStatusMeta, isOverdue, StatusPill } from "../../tasks/utils/taskDisplay";
 import {
@@ -258,7 +260,7 @@ const RingChart: React.FC<{ segments: { label: string; pct: number; color: strin
 
 // ---- Component --------------------------------------------------------------
 
-const Dashboard: React.FC = () => {
+const OrganizationDashboard: React.FC = () => {
   const { user, organization } = useAuth();
   const navigate = useNavigate();
 
@@ -868,6 +870,15 @@ const Dashboard: React.FC = () => {
       </div>
     </div>
   );
+};
+
+/** The default organization's dashboard is the portal (a summary of all the user's organizations). */
+const Dashboard: React.FC = () => {
+  const wsId = useOrganizationId();
+  const { organizations } = useAuth();
+  // Looked up by the URL's id, not the context's current organization, which lags behind for a moment while switching.
+  const isPortal = organizations.some((o) => o?.id === wsId && o.isPortal);
+  return isPortal ? <PortalDashboard /> : <OrganizationDashboard />;
 };
 
 export default Dashboard;

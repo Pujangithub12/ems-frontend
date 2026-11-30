@@ -11,7 +11,8 @@ const CHOICE_LABEL: Record<Choice, string> = { view: "View only", edit: "Can edi
 /**
  * "Access management" for a whole page (Purchase Orders or Proforma Invoices). Every admin and finance
  * member can VIEW all records on the page, and finance can always edit them; this is where a super admin
- * gives selected admins permission to EDIT any record (an admin can always edit the ones they created).
+ * gives selected admins permission to EDIT any record (an admin can always edit the ones they created). On the
+ * Purchase Orders page it's also where a super admin gives people permission to DELETE purchase orders.
  */
 const AccessManagementModal: React.FC<{
   page: AccessPage;
@@ -20,6 +21,7 @@ const AccessManagementModal: React.FC<{
   const queryClient = useQueryClient();
   const [info, setInfo] = useState<AccessInfo | null>(null);
   const [choices, setChoices] = useState<Record<number, Choice>>({});
+  const [canDelete, setCanDelete] = useState<Record<number, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,6 +30,7 @@ const AccessManagementModal: React.FC<{
   const applyInfo = (data: AccessInfo) => {
     setInfo(data);
     setChoices(Object.fromEntries(data.grants.map((g) => [g.userId, g.level] as const)));
+    setCanDelete(Object.fromEntries(data.grants.map((g) => [g.userId, !!g.canDelete] as const)));
   };
 
   useEffect(() => {
@@ -50,9 +53,14 @@ const AccessManagementModal: React.FC<{
 
   const dirty = useMemo(() => {
     if (!info) return false;
-    const before = new Map(info.grants.map((g) => [g.userId, g.level] as const));
-    return info.members.some((m) => (choices[m.id] ?? "view") !== (before.get(m.id) ?? "view"));
-  }, [info, choices]);
+    const before = new Map(info.grants.map((g) => [g.userId, g] as const));
+    return info.members.some(
+      (m) =>
+        (choices[m.id] ?? "view") !== (before.get(m.id)?.level ?? "view") || !!canDelete[m.id] !== !!before.get(m.id)?.canDelete,
+    );
+  }, [info, choices, canDelete]);
+
+  const hasDelete = page === "purchase-orders";
 
   const handleSave = async () => {
     if (!info) return;
@@ -61,8 +69,10 @@ const AccessManagementModal: React.FC<{
     setSaved(false);
     try {
       const grants = info.members.flatMap((m) => {
-        // Viewing is the default for everyone, so only edit permissions are sent.
-        return choices[m.id] === "edit" ? [{ userId: m.id, level: "edit" as const }] : [];
+        // Viewing is the default for everyone, so only edit / delete permissions are sent. Finance always edits.
+        const level: AccessLevel = m.role !== "finance" && choices[m.id] === "edit" ? "edit" : "view";
+        const del = hasDelete && !!canDelete[m.id];
+        return level === "edit" || del ? [{ userId: m.id, level, canDelete: del }] : [];
       });
       applyInfo(await saveAccess(page, grants));
       setSaved(true);
@@ -108,9 +118,15 @@ const AccessManagementModal: React.FC<{
             <>
               <p className="mb-3 text-[12px] text-slate-500">
                 Admins can view all {pageName.toLowerCase()}, but can only edit the ones they created. Give edit permission to the admins who should be able to change <strong>any</strong> of them. Finance and super admins can always edit everything.
+                {hasDelete && (
+                  <>
+                    {" "}
+                    Only super admins can <strong>delete</strong> purchase orders, unless you tick &quot;Can delete&quot; for someone here.
+                  </>
+                )}
               </p>
               {info.members.length === 0 ? (
-                <p className="py-6 text-[12px] text-center text-slate-400">There are no admins in this organization.</p>
+                <p className="py-6 text-[12px] text-center text-slate-400">{hasDelete ? "There are no admins or finance members in this organization." : "There are no admins in this organization."}</p>
               ) : (
                 <div className="overflow-y-auto border divide-y rounded-lg max-h-80 divide-slate-100 border-slate-200">
                   {info.members.map((m) => (
@@ -121,6 +137,25 @@ const AccessManagementModal: React.FC<{
                           {m.email} · <span className="capitalize">{m.role}</span>
                         </p>
                       </div>
+                      <div className="flex items-center flex-shrink-0 gap-3">
+                      {hasDelete && (
+                        <label className="flex items-center gap-1.5 text-[12px] text-slate-700 cursor-pointer whitespace-nowrap">
+                          <input
+                            type="checkbox"
+                            checked={!!canDelete[m.id]}
+                            onChange={(e) => {
+                              setSaved(false);
+                              setCanDelete((prev) => ({ ...prev, [m.id]: e.target.checked }));
+                            }}
+                            disabled={saving}
+                            className="w-3.5 h-3.5 accent-red-600"
+                          />
+                          Can delete
+                        </label>
+                      )}
+                      {m.role === "finance" ? (
+                        <span className="px-2 py-1.5 text-[12px] text-slate-400" title="Finance can always edit">Can edit</span>
+                      ) : (
                       <select
                         value={choices[m.id] ?? "view"}
                         onChange={(e) => {
@@ -136,6 +171,8 @@ const AccessManagementModal: React.FC<{
                           </option>
                         ))}
                       </select>
+                      )}
+                      </div>
                     </div>
                   ))}
                 </div>

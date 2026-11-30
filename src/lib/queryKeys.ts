@@ -18,6 +18,8 @@ export const queryKeys = {
   projectsPage: (wsId: number, page: number, pageSize: number, search: string, status: string) =>
     [...queryKeys.projects(wsId), "page", page, pageSize, search, status] as const,
 
+  portalSummary: (wsId: number) => [...queryKeys.all(wsId), "portalSummary"] as const,
+  portalOperations: (wsId: number) => [...queryKeys.all(wsId), "portalOperations"] as const,
   dashboard: (wsId: number) => [...queryKeys.all(wsId), "dashboard"] as const,
 
   announcements: (wsId: number) => [...queryKeys.all(wsId), "announcements"] as const,

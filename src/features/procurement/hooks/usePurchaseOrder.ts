@@ -7,6 +7,7 @@ import {
   fetchPurchaseOrderDetail,
   createPurchaseOrder,
   updatePurchaseOrder,
+  deletePurchaseOrder,
   addPurchaseOrderItem,
   editPurchaseOrderItem,
   deletePurchaseOrderItem,
@@ -62,6 +63,16 @@ export function useCreatePurchaseOrderMutation() {
 export function useUpdatePurchaseOrderMutation() {
   return useMutation({
     mutationFn: ({ id, input }: { id: number; input: PurchaseOrderInput }) => updatePurchaseOrder(id, input),
+  });
+}
+
+/** Proforma invoices, Finance, shipments etc. under the PO go with it, so everything of the organization is refreshed. */
+export function useDeletePurchaseOrderMutation() {
+  const wsId = useOrganizationId();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => deletePurchaseOrder(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.all(wsId) }),
   });
 }
 
