@@ -281,6 +281,8 @@ export type ProformaInvoice = {
   createdById?: number | null;
   /** The caller's access on list rows: view is a read-only share. */
   myAccess?: "view" | "edit";
+  /** Only on the org-wide list: whether the caller may delete proforma invoices. */
+  canDelete?: boolean;
   piNumber?: string | null;
   piDate?: string | null;
   currency: string;
@@ -354,6 +356,8 @@ export type Quotation = {
   taxPercent?: number | string | null;
   signatoryName?: string | null;
   signatoryDesignation?: string | null;
+  /** Only on list rows: whether the caller may delete quotations. */
+  canDelete?: boolean;
   items: QuotationItem[];
   createdAt: string;
   updatedAt: string;

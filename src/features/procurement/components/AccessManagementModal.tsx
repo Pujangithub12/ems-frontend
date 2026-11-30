@@ -8,11 +8,22 @@ type Choice = AccessLevel;
 
 const CHOICE_LABEL: Record<Choice, string> = { view: "View only", edit: "Can edit" };
 
+const PAGE_NAME: Record<AccessPage, string> = {
+  "purchase-orders": "Purchase Orders",
+  "proforma-invoices": "Proforma Invoices",
+  quotations: "Quotations",
+  requisitions: "Requisitions",
+};
+
+/** On these pages only deleting is granted here; who can edit doesn't depend on it. */
+const DELETE_ONLY: AccessPage[] = ["quotations", "requisitions"];
+
 /**
- * "Access management" for a whole page (Purchase Orders or Proforma Invoices). Every admin and finance
+ * "Access management" for a whole page. On Quotations and Requisitions it only controls who can delete. On
+ * Purchase Orders and Proforma Invoices: Every admin and finance
  * member can VIEW all records on the page, and finance can always edit them; this is where a super admin
- * gives selected admins permission to EDIT any record (an admin can always edit the ones they created). On the
- * Purchase Orders page it's also where a super admin gives people permission to DELETE purchase orders.
+ * gives selected admins permission to EDIT any record (an admin can always edit the ones they created), and gives
+ * people permission to DELETE the page's records.
  */
 const AccessManagementModal: React.FC<{
   page: AccessPage;
@@ -25,7 +36,7 @@ const AccessManagementModal: React.FC<{
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  const deleteOnly = DELETE_ONLY.includes(page);
 
   const applyInfo = (data: AccessInfo) => {
     setInfo(data);
@@ -60,26 +71,23 @@ const AccessManagementModal: React.FC<{
     );
   }, [info, choices, canDelete]);
 
-  const hasDelete = page === "purchase-orders";
-
   const handleSave = async () => {
     if (!info) return;
     setSaving(true);
     setError(null);
-    setSaved(false);
     try {
       const grants = info.members.flatMap((m) => {
         // Viewing is the default for everyone, so only edit / delete permissions are sent. Finance always edits.
-        const level: AccessLevel = m.role !== "finance" && choices[m.id] === "edit" ? "edit" : "view";
-        const del = hasDelete && !!canDelete[m.id];
+        const level: AccessLevel = !deleteOnly && m.role !== "finance" && choices[m.id] === "edit" ? "edit" : "view";
+        const del = !!canDelete[m.id];
         return level === "edit" || del ? [{ userId: m.id, level, canDelete: del }] : [];
       });
-      applyInfo(await saveAccess(page, grants));
-      setSaved(true);
+      await saveAccess(page, grants);
       // Lists and detail views are filtered by access, so make them refetch.
       void queryClient.invalidateQueries({
-        predicate: (q) => q.queryKey.some((k) => typeof k === "string" && /purchaseOrder|proforma/i.test(k)),
+        predicate: (q) => q.queryKey.some((k) => typeof k === "string" && /purchaseOrder|proforma|quotation|requisition/i.test(k)),
       });
+      onClose();
     } catch (err) {
       setError(getErrorMessage(err, "Failed to save access settings."));
     } finally {
@@ -87,7 +95,7 @@ const AccessManagementModal: React.FC<{
     }
   };
 
-  const pageName = page === "purchase-orders" ? "Purchase Orders" : "Proforma Invoices";
+  const pageName = PAGE_NAME[page];
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm" onClick={onClose}>
@@ -117,16 +125,15 @@ const AccessManagementModal: React.FC<{
           ) : info ? (
             <>
               <p className="mb-3 text-[12px] text-slate-500">
-                Admins can view all {pageName.toLowerCase()}, but can only edit the ones they created. Give edit permission to the admins who should be able to change <strong>any</strong> of them. Finance and super admins can always edit everything.
-                {hasDelete && (
+                {!deleteOnly && (
                   <>
-                    {" "}
-                    Only super admins can <strong>delete</strong> purchase orders, unless you tick &quot;Can delete&quot; for someone here.
+                    Admins can view all {pageName.toLowerCase()}, but can only edit the ones they created. Give edit permission to the admins who should be able to change <strong>any</strong> of them. Finance and super admins can always edit everything.{" "}
                   </>
                 )}
+                Only super admins can <strong>delete</strong> {pageName.toLowerCase()}, unless you tick &quot;Can delete&quot; for someone here.
               </p>
               {info.members.length === 0 ? (
-                <p className="py-6 text-[12px] text-center text-slate-400">{hasDelete ? "There are no admins or finance members in this organization." : "There are no admins in this organization."}</p>
+                <p className="py-6 text-[12px] text-center text-slate-400">There are no admins or finance members in this organization.</p>
               ) : (
                 <div className="overflow-y-auto border divide-y rounded-lg max-h-80 divide-slate-100 border-slate-200">
                   {info.members.map((m) => (
@@ -138,28 +145,24 @@ const AccessManagementModal: React.FC<{
                         </p>
                       </div>
                       <div className="flex items-center flex-shrink-0 gap-3">
-                      {hasDelete && (
-                        <label className="flex items-center gap-1.5 text-[12px] text-slate-700 cursor-pointer whitespace-nowrap">
-                          <input
-                            type="checkbox"
-                            checked={!!canDelete[m.id]}
-                            onChange={(e) => {
-                              setSaved(false);
-                              setCanDelete((prev) => ({ ...prev, [m.id]: e.target.checked }));
-                            }}
-                            disabled={saving}
-                            className="w-3.5 h-3.5 accent-red-600"
-                          />
-                          Can delete
-                        </label>
-                      )}
-                      {m.role === "finance" ? (
+                      <label className="flex items-center gap-1.5 text-[12px] text-slate-700 cursor-pointer whitespace-nowrap">
+                        <input
+                          type="checkbox"
+                          checked={!!canDelete[m.id]}
+                          onChange={(e) => {
+                            setCanDelete((prev) => ({ ...prev, [m.id]: e.target.checked }));
+                          }}
+                          disabled={saving}
+                          className="w-3.5 h-3.5 accent-red-600"
+                        />
+                        Can delete
+                      </label>
+                      {deleteOnly ? null : m.role === "finance" ? (
                         <span className="px-2 py-1.5 text-[12px] text-slate-400" title="Finance can always edit">Can edit</span>
                       ) : (
                       <select
                         value={choices[m.id] ?? "view"}
                         onChange={(e) => {
-                          setSaved(false);
                           setChoices((prev) => ({ ...prev, [m.id]: e.target.value as Choice }));
                         }}
                         disabled={saving}
@@ -182,7 +185,6 @@ const AccessManagementModal: React.FC<{
         </div>
 
         <div className="flex items-center justify-end gap-2 px-4 py-3 border-t border-slate-100 bg-slate-50/60">
-          {saved && !dirty && <span className="mr-auto text-[12px] text-emerald-700">Access updated.</span>}
           <button onClick={onClose} className="px-3 py-1.5 text-[12px] font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-white">
             Close
           </button>
