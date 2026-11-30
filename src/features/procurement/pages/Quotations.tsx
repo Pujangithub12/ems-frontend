@@ -10,6 +10,7 @@ import {
   ChevronRight,
   Eye,
   Pencil,
+  ShieldCheck,
   X,
   ReceiptText,
 } from "lucide-react";
@@ -21,6 +22,7 @@ import { Quotation } from "../../../types";
 import { useAllQuotationsQuery, useCreateQuotationMutation, useUpdateQuotationMutation, useDeleteQuotationMutation } from "../hooks/useQuotation";
 import PdfPreviewModal from "../components/PdfPreviewModal";
 import { preloadPdfFonts } from "../pdf/pdfFonts";
+import AccessManagementModal from "../components/AccessManagementModal";
 import ConfirmationModal from "../../../components/ConfirmationModal";
 import type { QuotationInput } from "../api/quotation.api";
 
@@ -142,6 +144,9 @@ const QuotationsPage: React.FC = () => {
   const [previewQuote, setPreviewQuote] = useState<Quotation | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<Quotation | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [accessOpen, setAccessOpen] = useState(false);
+  // Delete access can also be given to finance members, who otherwise have no actions here.
+  const showActions = isAdmin || quotations.some((q) => q.canDelete);
   /** Popup shown when the form is submitted with details missing: `blocking` ones must be filled in
    * (Cancel only), `optional` ones can be skipped via "Create anyway" (which submits `input`). */
   const [missingInfo, setMissingInfo] = useState<{ blocking: string[]; optional: string[]; input?: QuotationInput } | null>(null);
@@ -443,6 +448,15 @@ const QuotationsPage: React.FC = () => {
               >
                 <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} />
               </button>
+              {user?.role === "super_admin" && (
+                <button
+                  onClick={() => setAccessOpen(true)}
+                  className="flex items-center gap-1.5 px-3 py-2 text-[12px] font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors"
+                  title="Manage who can delete on this page"
+                >
+                  <ShieldCheck size={14} /> Access
+                </button>
+              )}
               {isAdmin && (
                 <button
                   onClick={() => {
@@ -695,7 +709,7 @@ const QuotationsPage: React.FC = () => {
                       <th className="px-3 py-2 font-medium text-left">Currency</th>
                       <th className="px-3 py-2 font-medium text-right">Total</th>
                       <th className="px-3 py-2 font-medium text-left">PDF</th>
-                      {isAdmin && <th className="px-3 py-2 font-medium text-right">Actions</th>}
+                      {showActions && <th className="px-3 py-2 font-medium text-right">Actions</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -722,18 +736,22 @@ const QuotationsPage: React.FC = () => {
                                 </button>
                               </div>
                             </td>
-                            {isAdmin && (
+                            {showActions && (
                               <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
                                 <div className="flex items-center justify-end gap-1.5">
-                                  <button onClick={() => startEdit(q)} className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-blue-900 border rounded-lg border-slate-200 hover:bg-slate-50">
-                                    <Pencil size={12} /> Edit
-                                  </button>
-                                  <button
-                                    onClick={() => setConfirmDelete(q)}
-                                    className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-red-600 border rounded-lg border-slate-200 hover:bg-red-50"
-                                  >
-                                    <Trash2 size={12} /> Delete
-                                  </button>
+                                  {isAdmin && (
+                                    <button onClick={() => startEdit(q)} className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-blue-900 border rounded-lg border-slate-200 hover:bg-slate-50">
+                                      <Pencil size={12} /> Edit
+                                    </button>
+                                  )}
+                                  {q.canDelete && (
+                                    <button
+                                      onClick={() => setConfirmDelete(q)}
+                                      className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-500 border rounded-lg border-slate-200 hover:bg-red-50 hover:text-red-700"
+                                    >
+                                      <Trash2 size={12} /> Delete
+                                    </button>
+                                  )}
                                 </div>
                               </td>
                             )}
@@ -741,7 +759,7 @@ const QuotationsPage: React.FC = () => {
                           {isExpanded && (
                             <tr className="border-b border-slate-100 last:border-0 bg-slate-50/60">
                               <td />
-                              <td colSpan={isAdmin ? 7 : 6} className="px-3 py-3">
+                              <td colSpan={showActions ? 7 : 6} className="px-3 py-3">
                                 <div className="overflow-hidden bg-white border rounded-lg border-slate-200">
                                   <table className="w-full text-[12px]">
                                     <thead>
@@ -873,6 +891,8 @@ const QuotationsPage: React.FC = () => {
           onClose={() => setPreviewQuote(null)}
         />
       )}
+
+      {accessOpen && <AccessManagementModal page="quotations" onClose={() => setAccessOpen(false)} />}
 
       <ConfirmationModal
         isOpen={!!confirmDelete}

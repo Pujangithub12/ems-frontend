@@ -1,4 +1,4 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "../../../lib/queryKeys";
 import { useOrganizationId } from "../../../hooks/useOrganizationId";
 import {
@@ -45,8 +45,11 @@ export function useUpdateProformaInvoiceMutation() {
 }
 
 export function useDeleteProformaInvoiceMutation() {
+  const wsId = useOrganizationId();
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => deleteProformaInvoice(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.all(wsId) }),
   });
 }
 

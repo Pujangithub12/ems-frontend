@@ -18,13 +18,14 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
+import ConfirmationModal from "../../../components/ConfirmationModal";
 import AccessManagementModal from "../components/AccessManagementModal";
 import { useOrganizationId } from "../../../hooks/useOrganizationId";
 import { useAuth } from "../../../context/AuthProvider";
 import { getErrorMessage } from "../../../lib/errors";
 import { formatCost, toNumber } from "../../../lib/currency";
 import { ProformaInvoice, ProformaInvoiceStatus } from "../../../types";
-import { useAllProformaInvoicesQuery, useCreateProformaInvoiceMutation, useCreateStandaloneProformaInvoiceMutation, useUpdateProformaInvoiceMutation } from "../hooks/useProformaInvoice";
+import { useAllProformaInvoicesQuery, useCreateProformaInvoiceMutation, useCreateStandaloneProformaInvoiceMutation, useDeleteProformaInvoiceMutation, useUpdateProformaInvoiceMutation } from "../hooks/useProformaInvoice";
 import { useOrganizationPurchaseOrdersQuery } from "../hooks/usePurchaseOrder";
 import PdfPreviewModal from "../components/PdfPreviewModal";
 import { preloadPdfFonts } from "../pdf/pdfFonts";
@@ -146,6 +147,27 @@ const ProformaInvoicesPage: React.FC = () => {
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [previewPi, setPreviewPi] = useState<ProformaInvoice | null>(null);
   const [accessOpen, setAccessOpen] = useState(false);
+  const deleteMutation = useDeleteProformaInvoiceMutation();
+  const [deleting, setDeleting] = useState<ProformaInvoice | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  // Delete access can also be given to finance members, who otherwise have no actions here.
+  const showActions = isAdmin || proformaInvoices.some((pi) => pi.canDelete);
+
+  const confirmDelete = async () => {
+    if (!deleting) return;
+    setDeleteError(null);
+    try {
+      await deleteMutation.mutateAsync(deleting.id);
+      if (editingId === deleting.id) {
+        resetForm();
+        setShowForm(false);
+      }
+    } catch (err) {
+      setDeleteError(getErrorMessage(err, "Failed to delete the proforma invoice."));
+    } finally {
+      setDeleting(null);
+    }
+  };
   /** Popup shown when the form is submitted with details missing: `blocking` ones must be filled in
    * (Cancel only), `optional` ones can be skipped via "Create anyway" (which submits `input`). */
   const [missingInfo, setMissingInfo] = useState<{ blocking: string[]; optional: string[]; input?: ProformaInvoiceInput } | null>(null);
@@ -793,6 +815,10 @@ const ProformaInvoicesPage: React.FC = () => {
             </div>
           )}
 
+          {deleteError && (
+            <div className="px-3 py-2 text-[12px] text-red-700 bg-red-50 border border-red-200 rounded-lg">{deleteError}</div>
+          )}
+
           {filtered.length === 0 ? (
             <div className={`${sectionCardCls} text-center py-16`}>
               <div className="flex items-center justify-center w-12 h-12 mx-auto mb-3 rounded-full bg-gradient-to-br from-slate-50 to-slate-100 ring-1 ring-slate-200">
@@ -822,7 +848,7 @@ const ProformaInvoicesPage: React.FC = () => {
                       <th className="px-3 py-2 font-medium text-right">Exchange Rate</th>
                       <th className="px-3 py-2 font-medium text-left">Validity</th>
                       <th className="px-3 py-2 font-medium text-left">PDF</th>
-                      {isAdmin && <th className="px-3 py-2 font-medium text-right">Actions</th>}
+                      {showActions && <th className="px-3 py-2 font-medium text-right">Actions</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -875,10 +901,10 @@ const ProformaInvoicesPage: React.FC = () => {
                                 </button>
                               </div>
                             </td>
-                            {isAdmin && (
+                            {showActions && (
                               <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
                                 <div className="flex items-center justify-end gap-1.5">
-                                  {pi.myAccess === "view" ? (
+                                  {!isAdmin ? null : pi.myAccess === "view" ? (
                                     <span className="px-2 py-1 text-[11px] font-medium rounded-full text-amber-800 bg-amber-50 border border-amber-200">View only</span>
                                   ) : (
                                     <button
@@ -888,6 +914,17 @@ const ProformaInvoicesPage: React.FC = () => {
                                       <Pencil size={12} /> Edit
                                     </button>
                                   )}
+                                  {pi.canDelete && (
+                                    <button
+                                      onClick={() => {
+                                        setDeleteError(null);
+                                        setDeleting(pi);
+                                      }}
+                                      className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-500 border rounded-lg border-slate-200 hover:bg-red-50 hover:text-red-700"
+                                    >
+                                      <Trash2 size={12} /> Delete
+                                    </button>
+                                  )}
                                 </div>
                               </td>
                             )}
@@ -895,7 +932,7 @@ const ProformaInvoicesPage: React.FC = () => {
                           {isExpanded && (
                             <tr className="border-b border-slate-100 last:border-0 bg-slate-50/60">
                               <td />
-                              <td colSpan={isAdmin ? 8 : 7} className="px-3 py-3">
+                              <td colSpan={showActions ? 9 : 8} className="px-3 py-3">
                                 {pi.paymentTerms && (
                                   <p className="mb-2 text-[12px] text-slate-600">
                                     <span className="text-slate-400">Payment Terms:</span> {pi.paymentTerms}
@@ -1032,6 +1069,20 @@ const ProformaInvoicesPage: React.FC = () => {
         </div>
       )}
 
+      <ConfirmationModal
+        isOpen={!!deleting}
+        onClose={() => setDeleting(null)}
+        onConfirm={confirmDelete}
+        title="Delete proforma invoice"
+        message={
+          deleting
+            ? `Delete proforma invoice ${deleting.piNumber || `#${deleting.id}`}${deleting.customerName ? ` (${deleting.customerName})` : ""} and its ${deleting.items.length} line item${deleting.items.length === 1 ? "" : "s"}? ` +
+              (deleting.purchaseOrder ? "The purchase order is not affected. " : "") +
+              "This can't be undone."
+            : ""
+        }
+        isLoading={deleteMutation.isPending}
+      />
       {accessOpen && <AccessManagementModal page="proforma-invoices" onClose={() => setAccessOpen(false)} />}
 
       {previewPi && (

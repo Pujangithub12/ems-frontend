@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from "react";
-import { AlertCircle, ChevronDown, ClipboardList, Download, Eye, Loader2, Plus, RefreshCw, Search, Trash2 } from "lucide-react";
+import { AlertCircle, ChevronDown, ClipboardList, Download, Eye, Loader2, Plus, RefreshCw, Search, ShieldCheck, Trash2 } from "lucide-react";
 import { useAuth } from "../../../context/AuthProvider";
+import ConfirmationModal from "../../../components/ConfirmationModal";
+import AccessManagementModal from "../components/AccessManagementModal";
 import PdfPreviewModal from "../components/PdfPreviewModal";
 import RequisitionFormModal, { blankRequisitionForm } from "../components/RequisitionFormModal";
 import RequisitionExportModal from "../components/RequisitionExportModal";
@@ -32,7 +34,7 @@ const statusOf = (r: RequisitionRecord): RequisitionStatus => (STATUS_META[r.sta
  * a row opens its form in a popup with the full details; "New Requisition" opens the same form blank.
  */
 const Requisition: React.FC = () => {
-  const { organization } = useAuth();
+  const { organization, user } = useAuth();
   const requisitionsQuery = useRequisitionsQuery();
   const deleteMutation = useDeleteRequisitionMutation();
   const statusMutation = useSetRequisitionStatusMutation();
@@ -46,7 +48,8 @@ const Requisition: React.FC = () => {
   // `null` = nothing open; `{ record: null }` = a new requisition; otherwise the saved one being viewed/edited.
   const [editing, setEditing] = useState<{ record: RequisitionRecord | null } | null>(null);
   const [previewing, setPreviewing] = useState<RequisitionRecord | null>(null);
-  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [deleting, setDeleting] = useState<RequisitionRecord | null>(null);
+  const [accessOpen, setAccessOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const orgDetails = {
@@ -96,16 +99,15 @@ const Requisition: React.FC = () => {
     setRefreshing(false);
   };
 
-  const handleDelete = async (rec: RequisitionRecord) => {
-    if (!window.confirm(`Delete requisition ${rec.requisitionNo || `#${rec.id}`}? This can't be undone.`)) return;
-    setDeletingId(rec.id);
+  const confirmDelete = async () => {
+    if (!deleting) return;
     setActionError(null);
     try {
-      await deleteMutation.mutateAsync(rec.id);
+      await deleteMutation.mutateAsync(deleting.id);
     } catch (err) {
       setActionError(getErrorMessage(err, "Failed to delete the requisition."));
     } finally {
-      setDeletingId(null);
+      setDeleting(null);
     }
   };
 
@@ -172,6 +174,15 @@ const Requisition: React.FC = () => {
                 >
                   <Download size={14} /> Export
                 </button>
+                {user?.role === "super_admin" && (
+                  <button
+                    onClick={() => setAccessOpen(true)}
+                    className="flex items-center gap-1.5 px-3 py-2 text-[12px] font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors"
+                    title="Manage who can delete on this page"
+                  >
+                    <ShieldCheck size={14} /> Access
+                  </button>
+                )}
                 <button
                   onClick={() => setEditing({ record: null })}
                   className="flex items-center gap-1.5 px-3 py-2 text-[12px] font-medium text-white bg-blue-900 rounded-lg shadow-sm hover:bg-blue-800 transition-colors"
@@ -268,14 +279,17 @@ const Requisition: React.FC = () => {
                               >
                                 <Eye size={12} /> PDF
                               </button>
-                              <button
-                                onClick={() => handleDelete(rec)}
-                                disabled={deletingId === rec.id}
-                                className="flex items-center justify-center w-7 h-7 text-red-600 border border-red-200 rounded hover:bg-red-50 disabled:opacity-50"
-                                title="Delete"
-                              >
-                                {deletingId === rec.id ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}
-                              </button>
+                              {rec.canDelete && (
+                                <button
+                                  onClick={() => {
+                                    setActionError(null);
+                                    setDeleting(rec);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium text-slate-500 border border-slate-200 rounded hover:bg-red-50 hover:text-red-700"
+                                >
+                                  <Trash2 size={12} /> Delete
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -300,6 +314,16 @@ const Requisition: React.FC = () => {
           }}
         />
       )}
+
+      <ConfirmationModal
+        isOpen={!!deleting}
+        onClose={() => setDeleting(null)}
+        onConfirm={confirmDelete}
+        title="Delete requisition"
+        message={`Delete requisition ${deleting?.requisitionNo || `#${deleting?.id}`}${deleting?.requestedBy ? ` (requested by ${deleting.requestedBy})` : ""}? This can't be undone.`}
+        isLoading={deleteMutation.isPending}
+      />
+      {accessOpen && <AccessManagementModal page="requisitions" onClose={() => setAccessOpen(false)} />}
 
       {showExport && <RequisitionExportModal rows={rows} initialStatus={statusFilter} onClose={() => setShowExport(false)} />}
 

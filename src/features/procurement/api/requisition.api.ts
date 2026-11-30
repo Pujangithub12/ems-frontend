@@ -16,6 +16,8 @@ export interface RequisitionRecord {
   createdAt: string;
   updatedAt: string;
   data: RequisitionFormData;
+  /** Only on the list: whether the caller may delete requisitions. */
+  canDelete?: boolean;
 }
 
 export async function fetchRequisitions(): Promise<RequisitionRecord[]> {
