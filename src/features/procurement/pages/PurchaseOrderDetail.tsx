@@ -1085,7 +1085,14 @@ const OverviewTab: React.FC<{ po: PurchaseOrder; isAdmin: boolean; onChanged: ()
                 </span>
                 <span className="text-slate-400">{new Date(h.createdAt).toLocaleDateString()}</span>
               </div>
-              {h.changedBy && <span className="text-slate-400">{h.changedBy.fullName}</span>}
+              <div className="flex items-center justify-between text-slate-400">
+                <span className="font-medium text-slate-900">{h.changedBy?.fullName}</span>
+                {!h.fromStatus && po.updatedBy && (
+                <span className="text-slate-500">
+                Last edited by <span className="font-medium text-slate-900">{po.updatedBy.fullName}</span>
+              </span>
+              )}
+              </div>
             </div>
           ))
         )}
