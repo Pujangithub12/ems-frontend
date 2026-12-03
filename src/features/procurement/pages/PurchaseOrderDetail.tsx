@@ -1,4 +1,5 @@
-﻿import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+﻿import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useParams, useNavigate } from "react-router-dom";
 import { ArrowLeft, Loader2, AlertCircle, X, Upload, ChevronDown, Plus, Eye } from "lucide-react";
 import { useAuth } from "../../../context/AuthProvider";
@@ -252,22 +253,30 @@ const PurchaseOrderDetailPage: React.FC = () => {
   return <PurchaseOrderDetailView poId={Number.isFinite(poId) ? poId : NaN} onBack={() => navigate(`/${organizationId}/purchase-orders`)} />;
 };
 
+/** Where the form's Save / Cancel bar goes: the popup's fixed footer, so it stays in view however far the form
+ * is scrolled. Null on the full page, where the bar sticks to the bottom of the page instead. */
+const FormFooterSlot = createContext<HTMLElement | null>(null);
+
 /** Large popup-form rendering of the detail view, opened from the Purchase Orders list's
  * row click instead of navigating to a separate page. */
 export const PurchaseOrderDetailModal: React.FC<{ poId: number; onClose: () => void }> = ({ poId, onClose }) => {
+  const [footerEl, setFooterEl] = useState<HTMLDivElement | null>(null);
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center p-4 overflow-y-auto bg-slate-900/50 backdrop-blur-sm sm:p-6">
-      <div className="w-full max-w-6xl overflow-hidden bg-white border shadow-2xl rounded-xl border-slate-200 my-4">
-        <div className="flex items-center justify-end px-4 py-2 border-b border-slate-100">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm sm:p-6">
+      <div className="flex flex-col w-full max-w-6xl max-h-full overflow-hidden bg-white border shadow-2xl rounded-xl border-slate-200">
+        <div className="flex items-center justify-end flex-shrink-0 px-4 py-2 border-b border-slate-100">
           <button onClick={onClose} className="p-1 rounded hover:bg-slate-100 text-slate-500" title="Close">
             <X size={16} />
           </button>
         </div>
-        <div className="max-h-[85vh] overflow-y-auto">
+        <div className="flex-1 min-h-0 overflow-y-auto">
           {/* Esc/Enter/Tab shortcuts (with an Esc confirmation) live inside OverviewTab — see
               its keydown effect and confirmCancel dialog, which call onBack() below on confirm. */}
-          <PurchaseOrderDetailView poId={poId} onBack={onClose} />
+          <FormFooterSlot.Provider value={footerEl}>
+            <PurchaseOrderDetailView poId={poId} onBack={onClose} />
+          </FormFooterSlot.Provider>
         </div>
+        <div ref={setFooterEl} className="flex-shrink-0 empty:hidden" />
       </div>
     </div>
   );
@@ -686,6 +695,48 @@ const OverviewTab: React.FC<{ po: PurchaseOrder; isAdmin: boolean; onChanged: ()
   const lastRowKey = rows.length ? rows[rows.length - 1]!.key : null;
   const fieldsDisabled = !isAdmin;
 
+  const footerSlot = useContext(FormFooterSlot);
+  const footer = (
+    <div
+      className={`flex flex-col gap-2 px-5 py-3 bg-white border-t border-slate-100 sm:flex-row sm:items-center sm:justify-between ${
+        footerSlot ? "" : "sticky bottom-0 z-10 -mx-6 -mb-6 rounded-b-xl"
+      }`}
+    >
+      <div className="text-[11.5px] text-slate-500">
+        <p>
+          Press <Kbd>Tab</Kbd> to switch to the next field{isAdmin && <> · Press <Kbd>Enter</Kbd> to save</>} · Press <Kbd>Esc</Kbd> to go back
+        </p>
+        {isAdmin && (
+          <p className="mt-1">
+            <Kbd>Ctrl</Kbd>+<Kbd>Enter</Kbd> to save from a text area
+          </p>
+        )}
+      </div>
+      <div className="flex flex-shrink-0 gap-2 ml-auto">
+        <button
+          type="button"
+          onClick={openPreview}
+          className="flex items-center gap-1.5 px-4 py-2 text-[12px] font-medium text-blue-900 border rounded-lg border-slate-200 hover:bg-slate-50 transition-colors"
+        >
+          <Eye size={13} /> Preview PDF
+        </button>
+        <button
+          type="button"
+          onClick={() => (isAdmin ? setConfirmCancel(true) : onBack())}
+          className="px-4 py-2 text-[12px] font-medium border rounded-lg text-slate-600 border-slate-200 hover:bg-slate-50 transition-colors"
+        >
+          {isAdmin ? "Cancel" : "Close"}
+        </button>
+        {isAdmin && (
+          <button type="button" onClick={handleSave} disabled={busy} className={primaryBtnCls}>
+            {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+            Save Changes
+          </button>
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <div className="flex flex-col gap-4 w-full">
       {error && (
@@ -694,17 +745,6 @@ const OverviewTab: React.FC<{ po: PurchaseOrder; isAdmin: boolean; onChanged: ()
           <button onClick={() => setError(null)}><X size={14} /></button>
         </div>
       )}
-
-      <div className="text-[11.5px] text-slate-500">
-        <p>
-          Press <Kbd>Tab</Kbd> to switch to the next field · Press <Kbd>Enter</Kbd> to save · Press <Kbd>Esc</Kbd> to go back
-        </p>
-        {isAdmin && (
-          <p className="mt-1">
-            <Kbd>Ctrl</Kbd>+<Kbd>Enter</Kbd> to save from a text area
-          </p>
-        )}
-      </div>
 
       <div className={sectionCardCls}>
         <h3 className="mb-3 text-[13px] font-semibold text-slate-900">Customer Details</h3>
@@ -779,24 +819,12 @@ const OverviewTab: React.FC<{ po: PurchaseOrder; isAdmin: boolean; onChanged: ()
         <div className="flex items-center justify-between mb-3">
           <h3 className="text-[13px] font-semibold text-slate-900">Purchase Order Details</h3>
           <div className="flex items-center gap-2">
-            <button
-              onClick={openPreview}
-              className="flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-medium text-blue-900 border border-slate-200 rounded-lg hover:bg-slate-50 w-fit"
-            >
-              <Eye size={13} /> Preview PDF
-            </button>
             {previewOpen && (
               <PdfPreviewModal
                 generate={() => generatePoPdf(po.id)}
                 fileName={`${(po.poNumber || `PO-${po.id}`).replace(/\//g, "-")}.pdf`}
                 onClose={() => setPreviewOpen(false)}
               />
-            )}
-            {isAdmin && (
-              <button onClick={handleSave} disabled={busy} className={primaryBtnCls}>
-                {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                Save Changes
-              </button>
             )}
           </div>
         </div>
@@ -1097,6 +1125,8 @@ const OverviewTab: React.FC<{ po: PurchaseOrder; isAdmin: boolean; onChanged: ()
           ))
         )}
       </div>
+
+      {footerSlot ? createPortal(footer, footerSlot) : footer}
     </div>
   );
 };

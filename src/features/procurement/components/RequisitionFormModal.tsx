@@ -7,6 +7,7 @@ import { useSaveRequisitionMutation } from "../hooks/useRequisitions";
 import type { RequisitionRecord } from "../api/requisition.api";
 import type { RequisitionFormData } from "../pdf/generatePdf";
 import PdfPreviewModal from "./PdfPreviewModal";
+import { primaryBtnCls } from "../utils/poFormUi";
 
 const inputCls = "w-full px-3 py-2 text-[13px] bg-white border border-slate-200 rounded-lg outline-none focus:border-blue-400";
 const labelCls = "block mb-1 text-[11px] font-medium text-slate-900";
@@ -107,9 +108,11 @@ const RequisitionFormModal: React.FC<{ record: RequisitionRecord | null; onClose
     }
   };
 
+  /** Asked before closing with unsaved changes, so typed data isn't lost by accident. */
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
   const requestClose = () => {
-    if (dirty && !window.confirm("You have unsaved changes. Discard them?")) return;
-    onClose();
+    if (dirty) setConfirmDiscard(true);
+    else onClose();
   };
 
   // Leaving or refreshing the page with unsaved edits asks for confirmation first.
@@ -172,10 +175,10 @@ const RequisitionFormModal: React.FC<{ record: RequisitionRecord | null; onClose
   const statusText = saveError ?? (dirty ? "Unsaved changes" : currentId ? "All changes saved" : "Nothing to save yet");
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center p-4 overflow-y-auto bg-slate-900/50 backdrop-blur-sm sm:p-6">
-      <div className="w-full max-w-5xl my-4 overflow-hidden bg-white border shadow-2xl rounded-xl border-slate-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm sm:p-6">
+      <div className="flex flex-col w-full max-w-5xl max-h-full overflow-hidden bg-white border shadow-2xl rounded-xl border-slate-200">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 border-b border-slate-100">
+        <div className="flex items-center justify-between flex-shrink-0 gap-3 px-5 py-3 border-b border-slate-100">
           <div className="flex items-center gap-3">
             <div className="flex items-center justify-center flex-shrink-0 w-9 h-9 text-blue-900 rounded-full bg-blue-50">
               <ClipboardList size={16} />
@@ -187,28 +190,12 @@ const RequisitionFormModal: React.FC<{ record: RequisitionRecord | null; onClose
               <p className="text-[12px] text-slate-500">Purchase Requisition Form</p>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className={`text-[12px] ${saveError ? "text-red-600" : dirty ? "text-amber-600" : "text-emerald-600"}`}>{statusText}</span>
-            <button
-              onClick={handleSave}
-              disabled={!dirty || saveMutation.isPending}
-              className="flex items-center gap-1.5 px-4 py-2 text-[12px] font-medium text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed"
-            >
-              {saveMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : dirty ? <Save size={14} /> : <Check size={14} />} Save Changes
-            </button>
-            <button
-              onClick={() => setPreviewOpen(true)}
-              className="flex items-center gap-1.5 px-4 py-2 text-[12px] font-medium text-white bg-blue-900 rounded-lg hover:bg-blue-800"
-            >
-              <Eye size={14} /> Preview PDF
-            </button>
-            <button onClick={requestClose} className="p-1.5 rounded hover:bg-slate-100 text-slate-500" title="Close">
-              <X size={16} />
-            </button>
-          </div>
+          <button onClick={requestClose} className="p-1.5 rounded hover:bg-slate-100 text-slate-500" title="Close">
+            <X size={16} />
+          </button>
         </div>
 
-        <div className="max-h-[80vh] overflow-y-auto">
+        <div className="flex-1 min-h-0 overflow-y-auto">
           <div className="flex flex-col w-full gap-6 p-5 lg:p-6">
             {/* Header block */}
             <section className="p-4 space-y-3 border rounded-xl border-slate-200 bg-slate-50/50">
@@ -407,25 +394,62 @@ const RequisitionFormModal: React.FC<{ record: RequisitionRecord | null; onClose
                 ))}
               </div>
             </section>
+          </div>
+        </div>
 
-            <div className="flex justify-end gap-2 pb-2">
+        {/* Footer — stays in view however far the form is scrolled, like the PO / PI / Quotation forms. */}
+        <div className="flex flex-col flex-shrink-0 gap-2 px-5 py-3 border-t border-slate-100 sm:flex-row sm:items-center sm:justify-between">
+          <span className={`text-[12px] ${saveError ? "text-red-600" : dirty ? "text-amber-600" : "text-emerald-600"}`}>{statusText}</span>
+          <div className="flex flex-shrink-0 gap-2 ml-auto">
+            <button
+              type="button"
+              onClick={() => setPreviewOpen(true)}
+              className="flex items-center gap-1.5 px-4 py-2 text-[12px] font-medium text-blue-900 border rounded-lg border-slate-200 hover:bg-slate-50 transition-colors"
+            >
+              <Eye size={13} /> Preview PDF
+            </button>
+            <button
+              type="button"
+              onClick={requestClose}
+              className="px-4 py-2 text-[12px] font-medium border rounded-lg text-slate-600 border-slate-200 hover:bg-slate-50 transition-colors"
+            >
+              Cancel
+            </button>
+            <button type="button" onClick={handleSave} disabled={!dirty || saveMutation.isPending} className={primaryBtnCls}>
+              {saveMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : dirty ? <Save size={14} /> : <Check size={14} />} Save Changes
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {confirmDiscard && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/50" onClick={() => setConfirmDiscard(false)}>
+          <div className="w-full max-w-sm bg-white shadow-xl rounded-xl" onClick={(e) => e.stopPropagation()}>
+            <div className="px-5 pt-5">
+              <h3 className="text-[14px] font-semibold text-slate-900">Discard unsaved changes?</h3>
+              <p className="mt-1 text-[12px] text-slate-500">You have changes in this requisition that haven't been saved. They will be lost if you close it now.</p>
+            </div>
+            <div className="flex justify-end gap-2 px-5 py-4">
               <button
-                onClick={requestClose}
-                className="px-5 py-2.5 text-[13px] font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50"
+                autoFocus
+                onClick={() => setConfirmDiscard(false)}
+                className="px-4 py-2 text-[12px] font-medium border rounded-lg text-slate-600 border-slate-200 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-blue-400"
               >
-                Close
+                Keep editing
               </button>
               <button
-                onClick={handleSave}
-                disabled={!dirty || saveMutation.isPending}
-                className="flex items-center gap-1.5 px-5 py-2.5 text-[13px] font-medium text-white bg-emerald-600 rounded-lg hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed"
+                onClick={() => {
+                  setConfirmDiscard(false);
+                  onClose();
+                }}
+                className="px-4 py-2 text-[12px] font-medium text-white bg-red-600 rounded-lg hover:bg-red-700 focus:outline-none focus:ring-2 focus:ring-red-300"
               >
-                {dirty ? <Save size={15} /> : <Check size={15} />} Save Changes
+                Yes, discard
               </button>
             </div>
           </div>
         </div>
-      </div>
+      )}
 
       {previewOpen && <PdfPreviewModal generate={generate} fileName={`${fileBase}.pdf`} onClose={() => setPreviewOpen(false)} />}
     </div>

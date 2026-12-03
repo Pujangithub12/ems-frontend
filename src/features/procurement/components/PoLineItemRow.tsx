@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { Trash2 } from "lucide-react";
 import { cleanNumberText, formatPoMoney, rowTotal, type CustomCol, type ItemRow } from "../utils/poLineItems";
 
@@ -19,6 +19,38 @@ type Props = {
   onUpdateCustom: (rowKey: string, colKey: string, value: string) => void;
   onRemove: (key: string) => void;
   onAddRow: () => void;
+};
+
+/** Unit price that makes `quantity` x price come to `total`, kept to 6 decimals (trailing zeros dropped). */
+const priceForTotal = (total: number, quantity: number) => String(Number((total / quantity).toFixed(6)));
+
+/** The row's Total Price: worked out from quantity x unit price, but also typeable. Typing a total sets the unit
+ * price to total / quantity (quantity becomes 1 when it's empty or 0), so only quantity and unit price are saved
+ * and the PDF, exports and finance pages keep adding up the same way. */
+const TotalCell: React.FC<{ row: ItemRow; total: number; currency: string; disabled: boolean; onUpdate: Props["onUpdate"] }> = ({ row, total, currency, disabled, onUpdate }) => {
+  // The text being typed while the cell has focus; null shows the worked-out total.
+  const [draft, setDraft] = useState<string | null>(null);
+  const change = (text: string) => {
+    const clean = cleanNumberText(text);
+    setDraft(clean);
+    const value = parseFloat(clean);
+    if (!Number.isFinite(value)) return onUpdate(row.key, { unitPrice: "" });
+    const qty = parseFloat(row.quantity);
+    if (Number.isFinite(qty) && qty > 0) onUpdate(row.key, { unitPrice: priceForTotal(value, qty) });
+    else onUpdate(row.key, { quantity: "1", unitPrice: priceForTotal(value, 1) });
+  };
+  return (
+    <input
+      disabled={disabled}
+      inputMode="decimal"
+      value={draft ?? (total > 0 ? formatPoMoney(total, currency) : "")}
+      onFocus={() => setDraft(total > 0 ? String(Number(total.toFixed(2))) : "")}
+      onBlur={() => setDraft(null)}
+      onChange={(e) => change(e.target.value)}
+      title="Type a total to work out the unit price"
+      className={`${cellInputCls} font-medium`}
+    />
+  );
 };
 
 /** One line-item row. Memoised: the parent keeps unchanged rows referentially equal and its handlers
@@ -95,8 +127,8 @@ const PoLineItemRow = React.memo(function PoLineItemRow({ row, index, customCols
           className="w-4 h-4 align-middle accent-blue-900"
         />
       </td>
-      <td className="px-2.5 py-2 font-medium text-left text-slate-800 bg-slate-50/60 border-r border-slate-200">
-        {total > 0 ? formatPoMoney(total, currency) : ""}
+      <td className="p-0 bg-slate-50/60 border-r border-slate-200">
+        <TotalCell row={row} total={total} currency={currency} disabled={disabled} onUpdate={onUpdate} />
       </td>
       <td className="px-1 py-1 text-center">
         {isAdmin && (

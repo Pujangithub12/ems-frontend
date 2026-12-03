@@ -565,7 +565,7 @@ const ProformaInvoicesPage: React.FC = () => {
           </div>
 
           {isAdmin && showForm && (
-            <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-slate-900/50">
+            <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/50">
               <div className="flex flex-col w-full max-w-4xl max-h-full bg-white shadow-2xl rounded-xl">
                 <div className="flex items-center justify-between flex-shrink-0 px-5 py-3 border-b border-slate-200">
                   <h3 className="text-[14px] font-semibold text-slate-900">
