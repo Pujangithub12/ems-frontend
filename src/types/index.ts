@@ -516,6 +516,8 @@ export type PurchaseOrder = {
   purchaseType: PurchaseType;
   status: PurchaseOrderStatus;
   createdBy?: { id: number; fullName: string } | null;
+  /** Whoever last edited this PO — only on the detail response; null for POs not edited since this was added. */
+  updatedBy?: { id: number; fullName: string } | null;
   /** The caller's access on list rows: view is a read-only share. */
   myAccess?: "view" | "edit";
   /** Only on the detail response: what the caller may do with this PO. */
