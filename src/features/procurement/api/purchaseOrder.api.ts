@@ -114,6 +114,8 @@ export interface PurchaseOrderInput {
   status?: PurchaseOrderStatus;
   items?: { id: number; hsnCode?: string | null }[];
   itemColumns?: { key: string; label: string }[];
+  /** Renamed headings of the built-in line-item columns — full replace. */
+  columnLabels?: Record<string, string>;
   /** Full replace when present — any table missing a title or ending up with no non-blank rows
    * is dropped, so the PDF only ever shows tables that were actually filled in. */
   specTables?: { title: string; columns: string[]; footerNote?: string | null; rows: { cells: string[] }[] }[];

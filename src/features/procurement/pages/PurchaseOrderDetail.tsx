@@ -26,6 +26,9 @@ import VendorFormModal from "../../inventory/components/VendorFormModal";
 import { useOrganizationVendorsQuery } from "../../inventory/hooks/useInventory";
 import { inputCls, labelCls, numOrUndef, primaryBtnCls, sectionCardCls } from "../utils/poFormUi";
 import {
+  BUILTIN_COLUMN_LABELS,
+  changedColumnLabels,
+  type BuiltinColumn,
   blankRow,
   formatPoMoney,
   colsSig,
@@ -364,6 +367,11 @@ const OverviewTab: React.FC<{ po: PurchaseOrder; isAdmin: boolean; onChanged: ()
   const baselineCols = useMemo<CustomCol[]>(() => (po.itemColumns ?? []).map((c) => ({ key: c.key, label: c.label })), [po.itemColumns]);
   const baselineColsSig = useMemo(() => colsSig(baselineCols), [baselineCols]);
   const [customCols, setCustomCols] = useState<CustomCol[]>(baselineCols);
+  // Headings typed over the built-in columns; a column missing here shows its default heading.
+  const baselineLabels = useMemo(() => changedColumnLabels(po.columnLabels ?? {}), [po.columnLabels]);
+  const baselineLabelsSig = JSON.stringify(baselineLabels);
+  const [columnLabels, setColumnLabels] = useState<Partial<Record<BuiltinColumn, string>>>(baselineLabels);
+  const labelsSig = JSON.stringify(changedColumnLabels(columnLabels));
   const colIds = useMemo(() => ["sn", "item", "hsn", "qty", "unit", ...customCols.map((c) => c.key), "unitPrice", "vat", "total", "actions"], [customCols]);
   const { tableRef, widthOf, tableMinWidth, startResize, resetWidth } = useColumnWidths(colIds);
   const resizeHandle = (id: string) => (
@@ -377,6 +385,23 @@ const OverviewTab: React.FC<{ po: PurchaseOrder; isAdmin: boolean; onChanged: ()
     />
   );
   const [itemsBusy, setItemsBusy] = useState(false);
+  /** A built-in column's heading, typeable like the custom columns' (blank goes back to the default heading). */
+  const headingCell = (key: BuiltinColumn, title?: string) => (
+    <th key={key} className="relative p-0 font-medium text-left border-b border-r border-slate-200" title={title}>
+      <input
+        disabled={!isAdmin || itemsBusy}
+        value={columnLabels[key] ?? BUILTIN_COLUMN_LABELS[key]}
+        onChange={(e) => setColumnLabels((prev) => ({ ...prev, [key]: e.target.value }))}
+        onBlur={(e) => {
+          if (!e.target.value.trim()) setColumnLabels((prev) => ({ ...prev, [key]: BUILTIN_COLUMN_LABELS[key] }));
+        }}
+        placeholder={BUILTIN_COLUMN_LABELS[key]}
+        aria-label={`${BUILTIN_COLUMN_LABELS[key]} column heading`}
+        className={`w-full min-w-0 px-2.5 py-2 text-[11px] font-medium tracking-wide text-slate-600 uppercase bg-transparent border-0 outline-none placeholder:normal-case placeholder:text-slate-400 focus:bg-white focus:ring-2 focus:ring-inset focus:ring-blue-500 disabled:text-slate-500 ${key === "vat" ? "text-center" : "text-left"}`}
+      />
+      {resizeHandle(key)}
+    </th>
+  );
   const [focusKey, setFocusKey] = useState<string | null>(null);
 
   // Re-sync the table whenever the saved items change (after a save, an import, or opening another
@@ -385,8 +410,9 @@ const OverviewTab: React.FC<{ po: PurchaseOrder; isAdmin: boolean; onChanged: ()
     if (itemsBusy) return;
     setRows(baselineRows.length || !isAdmin ? baselineRows : [blankRow()]);
     setCustomCols(baselineCols);
+    setColumnLabels(baselineLabels);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [baselineRows, baselineCols, itemsBusy]);
+  }, [baselineRows, baselineCols, baselineLabels, itemsBusy]);
 
   useEffect(() => {
     if (!focusKey) return;
@@ -396,8 +422,11 @@ const OverviewTab: React.FC<{ po: PurchaseOrder; isAdmin: boolean; onChanged: ()
   }, [focusKey, rows]);
 
   const itemsDirty = useMemo(
-    () => rows.filter((r) => !rowIsBlank(r)).map(rowSig).join("|") !== baselineRowsSig || colsSig(customCols) !== baselineColsSig,
-    [rows, baselineRowsSig, customCols, baselineColsSig],
+    () =>
+      rows.filter((r) => !rowIsBlank(r)).map(rowSig).join("|") !== baselineRowsSig ||
+      colsSig(customCols) !== baselineColsSig ||
+      labelsSig !== baselineLabelsSig,
+    [rows, baselineRowsSig, customCols, baselineColsSig, labelsSig, baselineLabelsSig],
   );
 
   // Row handlers are stable (functional updates only), so memoised rows aren't re-rendered by unrelated edits.
@@ -480,8 +509,13 @@ const OverviewTab: React.FC<{ po: PurchaseOrder; isAdmin: boolean; onChanged: ()
     setItemsBusy(true);
     setError(null);
     try {
-      if (colsSig(customCols) !== baselineColsSig) {
-        await updateMutation.mutateAsync({ id: po.id, input: { itemColumns: validCols } });
+      const colsChanged = colsSig(customCols) !== baselineColsSig;
+      const labelsChanged = labelsSig !== baselineLabelsSig;
+      if (colsChanged || labelsChanged) {
+        await updateMutation.mutateAsync({
+          id: po.id,
+          input: { ...(colsChanged ? { itemColumns: validCols } : {}), ...(labelsChanged ? { columnLabels: changedColumnLabels(columnLabels) } : {}) },
+        });
       }
       const keptIds = new Set(filled.filter((r) => r.id !== null).map((r) => r.id));
       for (const item of po.items) {
@@ -869,7 +903,7 @@ const OverviewTab: React.FC<{ po: PurchaseOrder; isAdmin: boolean; onChanged: ()
           <div>
             <h3 className="text-[13px] font-semibold text-slate-900">Line Items</h3>
             <p className="mt-0.5 text-[11px] text-slate-400">
-              Type straight into the table — Tab moves to the next cell (and adds a row after the last one). Add Column creates your own column; it prints on the PDF once it has a name and at least one value. Changes are saved with Save Changes.
+              Type straight into the table — Tab moves to the next cell (and adds a row after the last one). Click any heading to rename it. Add Column creates your own column; it prints on the PDF once it has a name and at least one value. Changes are saved with Save Changes.
             </p>
           </div>
           {isAdmin && (
@@ -922,11 +956,11 @@ const OverviewTab: React.FC<{ po: PurchaseOrder; isAdmin: boolean; onChanged: ()
             </colgroup>
             <thead>
               <tr className="bg-slate-50 text-slate-500 text-[11px] uppercase tracking-wide">
-                <th className="relative px-2.5 py-2 font-medium text-left border-b border-r border-slate-200">S.N.{resizeHandle("sn")}</th>
-                <th className="relative px-2.5 py-2 font-medium text-left border-b border-r border-slate-200">Item{resizeHandle("item")}</th>
-                <th className="relative px-2.5 py-2 font-medium text-left border-b border-r border-slate-200">HSN Code <span className="normal-case text-slate-400">(optional)</span>{resizeHandle("hsn")}</th>
-                <th className="relative px-2.5 py-2 font-medium text-left border-b border-r border-slate-200">Quantity{resizeHandle("qty")}</th>
-                <th className="relative px-2.5 py-2 font-medium text-left border-b border-r border-slate-200">Unit{resizeHandle("unit")}</th>
+                {headingCell("sn")}
+                {headingCell("item")}
+                {headingCell("hsn", "Optional — only printed when an item has a code")}
+                {headingCell("qty")}
+                {headingCell("unit", "Not printed as its own column — the unit is shown with the quantity")}
                 {customCols.map((col) => (
                   <th key={col.key} data-col-key={col.key} className="relative p-0 font-medium text-left border-b border-r border-slate-200">
                     <div className="flex items-center">
@@ -946,9 +980,9 @@ const OverviewTab: React.FC<{ po: PurchaseOrder; isAdmin: boolean; onChanged: ()
                     {resizeHandle(col.key)}
                   </th>
                 ))}
-                <th className="relative px-2.5 py-2 font-medium text-left border-b border-r border-slate-200">Unit Price{resizeHandle("unitPrice")}</th>
-                <th className="relative px-2.5 py-2 font-medium text-center border-b border-r border-slate-200" title="Tick the items that VAT applies to">VAT{resizeHandle("vat")}</th>
-                <th className="relative px-2.5 py-2 font-medium text-left border-b border-r border-slate-200">Total Price{resizeHandle("total")}</th>
+                {headingCell("unitPrice")}
+                {headingCell("vat", "Tick the items that VAT applies to. Not printed as its own column.")}
+                {headingCell("total", "Printed as the Amount column")}
                 <th className="px-2.5 py-2 font-medium text-center border-b border-slate-200">Actions</th>
               </tr>
             </thead>

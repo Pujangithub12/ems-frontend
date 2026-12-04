@@ -16,6 +16,29 @@ export type ItemRow = {
   custom: Record<string, string>;
 };
 
+/** The built-in line-item columns whose heading can be typed over, with their default headings. */
+export const BUILTIN_COLUMN_LABELS = {
+  sn: "S.N.",
+  item: "Item",
+  hsn: "HSN Code",
+  qty: "Quantity",
+  unit: "Unit",
+  unitPrice: "Unit Price",
+  vat: "VAT",
+  total: "Total Price",
+} as const;
+export type BuiltinColumn = keyof typeof BUILTIN_COLUMN_LABELS;
+
+/** Only the headings that differ from the default (trimmed, blanks dropped) — what gets saved. */
+export const changedColumnLabels = (labels: Partial<Record<BuiltinColumn, string>>) => {
+  const out: Record<string, string> = {};
+  for (const key of Object.keys(BUILTIN_COLUMN_LABELS) as BuiltinColumn[]) {
+    const label = (labels[key] ?? "").trim();
+    if (label && label !== BUILTIN_COLUMN_LABELS[key]) out[key] = label;
+  }
+  return out;
+};
+
 /** A user-defined column: `key` is stable (values are stored under it), `label` is the heading the user typed. */
 export type CustomCol = { key: string; label: string };
 

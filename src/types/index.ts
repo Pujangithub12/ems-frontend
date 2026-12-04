@@ -537,6 +537,8 @@ export type PurchaseOrder = {
   specTables?: PurchaseOrderSpecTable[];
   /** User-defined extra columns of the line-items table. */
   itemColumns?: { key: string; label: string }[] | null;
+  /** Renamed headings of the built-in line-item columns (sn, item, hsn, qty, unit, unitPrice, vat, total); missing ones use the default. */
+  columnLabels?: Record<string, string> | null;
   statusHistory?: PurchaseOrderStatusHistoryEntry[];
   proformaInvoices?: ProformaInvoice[];
   shipment?: Shipment | null;
