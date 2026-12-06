@@ -372,6 +372,12 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
       id: "debtors",
     },
     {
+      path: `${prefix}/track-po`,
+      label: "Track PO",
+      icon: Truck,
+      id: "track-po",
+    },
+    {
       path: `${prefix}/tasks`,
       label: "Tasks",
       icon: CheckSquare,
@@ -469,6 +475,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
     quotations: "Price quotations sent to prospective customers",
     finance: "Payments, balances and cost tracking across all your purchase orders",
     debtors: "Customers who owe money and outstanding receivables",
+    "track-po": "Follow each purchase order from payment to goods received",
     requisition: "Purchase requisition form — fill in and preview as PDF",
     tasks: "Assign, track and update tasks",
     attendance: "Take attendance and manage leave requests",
@@ -571,7 +578,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
           <div className="h-1.5" />
           <div className="flex flex-col gap-0.5">
             {navItems.map((it) => {
-              if (it.id === "vendors" || it.id === "proforma-invoices" || it.id === "quotations" || it.id === "items" || it.id === "finance" || it.id === "debtors" || it.id === "requisition") return null;
+              if (it.id === "vendors" || it.id === "proforma-invoices" || it.id === "quotations" || it.id === "items" || it.id === "finance" || it.id === "debtors" || it.id === "requisition" || it.id === "track-po") return null;
               if (it.id === "purchase-orders") {
                 // The whole Procurement dropdown (Purchase Orders, Proforma Invoices,
                 // Quotations, Vendors, Items, Finance) is available to admin/super_admin/finance
@@ -584,6 +591,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
                 const financeItem = navItems.find((n) => n.id === "finance")!;
                 const debtorsItem = navItems.find((n) => n.id === "debtors")!;
                 const requisitionItem = navItems.find((n) => n.id === "requisition")!;
+                const trackPoItem = navItems.find((n) => n.id === "track-po")!;
                 return (
                   <SidebarDropdown
                     key="purchase"
@@ -591,6 +599,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
                     label="Procurement"
                     items={[
                       { to: it.path, label: "Purchase Orders" },
+                      { to: trackPoItem.path, label: "Track PO" },
                       { to: proformaInvoicesItem.path, label: "Proforma Invoices" },
                       { to: quotationsItem.path, label: "Quotations" },
                       { to: requisitionItem.path, label: "Requisition" },
@@ -653,7 +662,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
               <div className="h-1.5" />
               <div className="flex flex-col gap-0.5">
                 {navItems.map((it) => {
-                  if (it.id === "vendors" || it.id === "proforma-invoices" || it.id === "quotations" || it.id === "items" || it.id === "finance" || it.id === "debtors" || it.id === "requisition") return null;
+                  if (it.id === "vendors" || it.id === "proforma-invoices" || it.id === "quotations" || it.id === "items" || it.id === "finance" || it.id === "debtors" || it.id === "requisition" || it.id === "track-po") return null;
                   if (it.id === "purchase-orders") {
                     // The whole Procurement dropdown (Purchase Orders, Proforma Invoices,
                     // Quotations, Vendors, Items, Finance) is available to admin/super_admin/finance
@@ -666,6 +675,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
                     const financeItem = navItems.find((n) => n.id === "finance")!;
                     const debtorsItem = navItems.find((n) => n.id === "debtors")!;
                 const requisitionItem = navItems.find((n) => n.id === "requisition")!;
+                const trackPoItem = navItems.find((n) => n.id === "track-po")!;
                     return (
                       <SidebarDropdown
                         key="purchase"
@@ -673,6 +683,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
                         label="Procurement"
                         items={[
                           { to: it.path, label: "Purchase Orders" },
+                      { to: trackPoItem.path, label: "Track PO" },
                           { to: proformaInvoicesItem.path, label: "Proforma Invoices" },
                           { to: quotationsItem.path, label: "Quotations" },
                       { to: requisitionItem.path, label: "Requisition" },

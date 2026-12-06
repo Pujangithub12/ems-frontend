@@ -29,6 +29,7 @@ const Vendors = lazy(() => import("./features/procurement/pages/Vendors"));
 const Items = lazy(() => import("./features/procurement/pages/Items"));
 const Finance = lazy(() => import("./features/procurement/pages/Finance"));
 const Debtors = lazy(() => import("./features/procurement/pages/Debtors"));
+const TrackPO = lazy(() => import("./features/procurement/pages/TrackPO"));
 const DebtorDetail = lazy(() => import("./features/procurement/pages/DebtorDetail"));
 const VendorFinance = lazy(() => import("./features/procurement/pages/VendorFinance"));
 const ItemCostReport = lazy(() => import("./features/procurement/pages/ItemCostReport"));
@@ -251,6 +252,14 @@ function App() {
               element={
                 <RequireProcurementAccess>
                   <Finance />
+                </RequireProcurementAccess>
+              }
+            />
+            <Route
+              path="/:organizationId/track-po"
+              element={
+                <RequireProcurementAccess>
+                  <TrackPO />
                 </RequireProcurementAccess>
               }
             />

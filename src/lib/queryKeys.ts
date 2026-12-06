@@ -75,6 +75,7 @@ export const queryKeys = {
   organizationVendors: (wsId: number) => [...queryKeys.all(wsId), "organizationVendors"] as const,
   debtorDetail: (wsId: number, id: number) => [...queryKeys.all(wsId), "debtorDetail", id] as const,
   requisitions: (wsId: number) => [...queryKeys.all(wsId), "requisitions"] as const,
+  poTracking: (wsId: number) => [...queryKeys.all(wsId), "poTracking"] as const,
   attendanceDay: (wsId: number, date: string) => [...queryKeys.all(wsId), "attendance", "day", date] as const,
   attendancePermissions: (wsId: number) => [...queryKeys.all(wsId), "attendance", "permissions"] as const,
   attendanceAccess: (wsId: number) => [...queryKeys.all(wsId), "attendance", "access"] as const,
