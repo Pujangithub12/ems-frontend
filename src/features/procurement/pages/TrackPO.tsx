@@ -21,6 +21,7 @@ import {
   useSavePoTrackingMutation,
 } from "../hooks/usePoTracking";
 import type {
+  PoTrackingCurrency,
   PoTrackingEntryFields,
   PoTrackingFields,
   PoTrackingRow,
@@ -62,6 +63,8 @@ const processedDateOf = (r: PoTrackingRow) =>
   (r.tracking.amountProcessed == null ? r.lastPaymentDate : null);
 const receivedByOf = (r: PoTrackingRow) =>
   r.tracking.goodsReceivedBy ?? r.goodsReceiptBy;
+/** The currency the amount is in; falls back to the PO's raw currency text when that isn't a usable code. */
+const currencyOf = (r: PoTrackingRow) => r.effectiveCurrency ?? r.currency;
 
 const FromRecords: React.FC<{ title: string }> = ({ title }) => (
   <span className="block text-[10.5px] text-slate-400" title={title}>
@@ -77,7 +80,9 @@ const COLUMNS: { label: string; right?: boolean }[] = [
   { label: "Vendor" },
   { label: "PO No." },
   { label: "PI No." },
+  { label: "Currency" },
   { label: "Amt Processed", right: true },
+  { label: "In NPR", right: true },
   { label: "Amt Processed Date" },
   { label: "Received Date by Vendor" },
   { label: "Goods Transit Date" },
@@ -97,6 +102,7 @@ async function exportRows(rows: PoTrackingRow[]) {
     "Status",
     "Currency",
     "Amt Processed",
+    "In NPR",
     "Amt Processed Date",
     "Received Date by Vendor",
     "Goods Transit Date",
@@ -110,8 +116,9 @@ async function exportRows(rows: PoTrackingRow[]) {
     poLabel(r),
     r.piNumbers.join(", "),
     statusLabel(r.status),
-    r.currency,
+    currencyOf(r),
     amountOf(r) ?? "",
+    r.amountInNpr ?? "",
     processedDateOf(r) ?? "",
     r.tracking.vendorReceivedDate ?? "",
     r.tracking.transitDate ?? "",
@@ -158,7 +165,8 @@ function useFitToWindow<T extends HTMLElement>(deps: unknown[]) {
  */
 const TrackPO: React.FC = () => {
   const query = usePoTrackingQuery();
-  const rows = query.data ?? [];
+  const rows = query.data?.rows ?? [];
+  const currencies = query.data?.currencies ?? [];
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<
     "open" | "all" | "manual" | PurchaseOrderStatus
@@ -411,10 +419,20 @@ const TrackPO: React.FC = () => {
                               <Empty />
                             )}
                           </td>
+                          <td
+                            className={cell}
+                            title={
+                              r.effectiveCurrency
+                                ? undefined
+                                : "Not a recognised currency code — pick one in this row's form"
+                            }
+                          >
+                            {currencyOf(r) || <Empty />}
+                          </td>
                           <td className={`${cell} text-right tabular-nums`}>
                             {amount != null ? (
                               <span className="font-medium text-slate-800">
-                                {formatCost(amount, r.currency)}
+                                {formatCost(amount, currencyOf(r))}
                               </span>
                             ) : (
                               <Empty />
@@ -423,6 +441,22 @@ const TrackPO: React.FC = () => {
                               r.tracking.amountProcessed == null && (
                                 <FromRecords title="payments" />
                               )}
+                          </td>
+                          <td
+                            className={`${cell} text-right tabular-nums`}
+                            title={
+                              amount != null && r.amountInNpr == null
+                                ? "No exchange rate available for this currency"
+                                : "At today's NRB selling rate"
+                            }
+                          >
+                            {r.amountInNpr != null ? (
+                              <span className="font-medium text-slate-800">
+                                {formatCost(r.amountInNpr, "NPR")}
+                              </span>
+                            ) : (
+                              <Empty />
+                            )}
                           </td>
                           <td className={`${cell} tabular-nums`}>
                             {processedDate ? fmtDay(processedDate) : <Empty />}
@@ -461,6 +495,7 @@ const TrackPO: React.FC = () => {
       {editing && (
         <TrackingFormModal
           row={editing === "new" ? null : editing}
+          currencies={currencies}
           onClose={() => setEditing(null)}
         />
       )}
@@ -497,6 +532,7 @@ const toForm = (r: PoTrackingRow | null): FormState => {
     customsArrivalDate: t?.customsArrivalDate ?? "",
     customsClearedDate: t?.customsClearedDate ?? "",
     goodsReceivedBy: t?.goodsReceivedBy ?? "",
+    currency: t?.currency ?? "",
   };
 };
 
@@ -521,8 +557,9 @@ const DATE_FIELDS: { key: keyof PoTrackingFields; label: string }[] = [
  */
 const TrackingFormModal: React.FC<{
   row: PoTrackingRow | null;
+  currencies: PoTrackingCurrency[];
   onClose: () => void;
-}> = ({ row, onClose }) => {
+}> = ({ row, currencies, onClose }) => {
   const save = useSavePoTrackingMutation();
   const remove = useDeletePoTrackingEntryMutation();
   const isPo = row?.purchaseOrderId != null;
@@ -533,7 +570,13 @@ const TrackingFormModal: React.FC<{
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
   const set = (key: keyof FormState, value: string) =>
     setForm((f) => ({ ...f, [key]: value }));
-  const currency = row?.currency ?? "NPR";
+  // What the amount is in right now: the pick, else the row's own currency (NPR for a new entry).
+  const currency = form.currency || (row ? currencyOf(row) : "") || "NPR";
+  // The dropdown's options; a code already on the row stays selectable even if NRB isn't publishing it today.
+  const currencyOptions =
+    form.currency && !currencies.some((c) => c.code === form.currency)
+      ? [...currencies, { code: form.currency, name: form.currency }]
+      : currencies;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -556,6 +599,7 @@ const TrackingFormModal: React.FC<{
           customsArrivalDate: form.customsArrivalDate || null,
           customsClearedDate: form.customsClearedDate || null,
           goodsReceivedBy: form.goodsReceivedBy.trim() || null,
+          currency: form.currency || null,
           ...(isPo
             ? {}
             : {
@@ -645,6 +689,25 @@ const TrackingFormModal: React.FC<{
                   </div>
                 ))}
               <div>
+                <label className={labelCls}>Currency</label>
+                <select
+                  value={form.currency}
+                  onChange={(e) => set("currency", e.target.value)}
+                  className={inputCls}
+                >
+                  <option value="">
+                    {isPo
+                      ? `From purchase order (${row?.currency || "NPR"})`
+                      : "NPR (default)"}
+                  </option>
+                  {currencyOptions.map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.code} — {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
                 <label className={labelCls}>Amt Processed ({currency})</label>
                 <input
                   autoFocus={isPo}
@@ -691,8 +754,9 @@ const TrackingFormModal: React.FC<{
             </div>
             {isPo && (
               <p className="mt-4 text-[11.5px] text-slate-500">
-                Leave Amt Processed or Goods Received By blank to use what the
-                purchase order's payments and goods receipts say.
+                Leave Currency, Amt Processed or Goods Received By blank to use
+                what the purchase order, its payments and its goods receipts
+                say.
               </p>
             )}
           </div>
