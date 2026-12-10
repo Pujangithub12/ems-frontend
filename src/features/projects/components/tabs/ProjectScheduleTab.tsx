@@ -42,7 +42,6 @@ import GanttChartView, { ScheduleColumnDef, ScheduleScale, LinkEditInfo } from "
 import { getErrorMessage } from "../../../../lib/errors";
 import ConfirmationModal from "../../../../components/ConfirmationModal";
 import StickyHorizontalScrollbar from "../../../../components/StickyHorizontalScrollbar";
-import Drawer from "../../../../components/Drawer";
 import { useRowSelection } from "../../../../hooks/useRowSelection";
 import { useAuth } from "../../../../context/AuthProvider";
 
@@ -247,13 +246,27 @@ function normalizeRow(row: RawRow): NormalizedRow {
 /** Coerce whatever SheetJS gives us (Date, Excel serial, or string) into a Date. */
 function coerceDate(value: unknown): Date | null {
   if (value == null || value === "") return null;
-  if (value instanceof Date && !isNaN(value.getTime())) return value;
+  if (value instanceof Date && !isNaN(value.getTime())) {
+    // Excel date cells can come back a few seconds/minutes off midnight (time-zone rounding in
+    // the file format), sometimes landing on the evening before — snap to the nearest day.
+    const d = new Date(value.getTime() + 12 * 60 * 60 * 1000);
+    d.setHours(0, 0, 0, 0);
+    return d;
+  }
   if (typeof value === "number") {
     const parsed = XLSX.SSF?.parse_date_code ? XLSX.SSF.parse_date_code(value) : null;
     if (parsed) return new Date(parsed.y, parsed.m - 1, parsed.d);
   }
-  const d = new Date(String(value));
-  return isNaN(d.getTime()) ? null : d;
+  const text = String(value).trim();
+  // "YYYY-MM-DD" as a local date (new Date() would read it as UTC midnight).
+  const iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(text);
+  if (iso) return new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+  const d = new Date(text);
+  if (isNaN(d.getTime())) return null;
+  // A date written without a year (e.g. "21 Jan", from older exports) is read by the browser as
+  // 2001 — use the current year instead.
+  if (!/\d{4}/.test(text)) d.setFullYear(new Date().getFullYear());
+  return d;
 }
 
 function addDays(date: Date, days: number): Date {
@@ -310,6 +323,39 @@ function normalizedRowsToScheduleRows(rows: NormalizedRow[]): ScheduleRow[] {
     progress: row.progress != null && row.progress !== "" ? String(row.progress) : "",
     status: normalizeStatus(row.status),
   }));
+}
+
+/** Prepares uploaded rows to be ADDED to an existing schedule: every imported row gets a fresh
+ * id that can't clash with the rows already there (sheets usually number from "1" too), and the
+ * sheet's own Parent ID / Predecessor ID references are moved over to those new ids. References
+ * to ids that aren't in the sheet are dropped, so an imported task never gets attached to an
+ * unrelated existing one. */
+function appendImportedRows(existing: ScheduleRow[], imported: ScheduleRow[]): ScheduleRow[] {
+  const used = new Set(existing.map((r) => r.id));
+  let next = existing.reduce((max, r) => (/^\d+$/.test(r.id) ? Math.max(max, Number(r.id)) : max), 0) + 1;
+  const freshId = () => {
+    while (used.has(String(next))) next++;
+    const id = String(next++);
+    used.add(id);
+    return id;
+  };
+
+  const idMap = new Map<string, string>();
+  const withIds = imported.map((row) => {
+    const id = freshId();
+    const original = row.id.trim();
+    if (original && !idMap.has(original)) idMap.set(original, id);
+    return { row, id };
+  });
+
+  const added = withIds.map(({ row, id }) => {
+    const parentId = idMap.get(row.parentId.trim()) ?? "";
+    const predecessors = parsePredecessorList(row.predecessorId)
+      .filter((t) => idMap.has(t.id))
+      .map((t) => ({ ...t, id: idMap.get(t.id)! }));
+    return { ...row, id, parentId, predecessorId: formatPredecessorList(predecessors) };
+  });
+  return [...existing, ...added];
 }
 
 /** Core transform: normalized rows -> Gantt tasks/links, with data-quality warnings. */
@@ -659,6 +705,14 @@ const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onSc
   // upload control — opened from the toolbar's "Upload Excel Sheet" button
   // instead of that button triggering a file picker directly.
   const [showUploadDrawer, setShowUploadDrawer] = useState(false);
+  useEffect(() => {
+    if (!showUploadDrawer) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowUploadDrawer(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [showUploadDrawer]);
   // Gantt-view-only column visibility — starts empty so only Id/Task Name
   // show by default, matching ClickUp/GanttPro's minimal default grid. The
   // "+" button lives in the grid's own header row (see the "columnsMenuBtn"
@@ -1656,17 +1710,9 @@ const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onSc
         }
 
         const normalized = bestJsonData.map(normalizeRow);
-        // This only replaces the local working view, not anything server-side
-        // — saveSchedule (see schedule.service.ts) never deletes a task just
-        // for being absent from a save's payload. Since an uploaded sheet's
-        // own ID column essentially never matches a real Task.id, every
-        // uploaded row is treated as brand-new on the next save rather than
-        // updating an existing task, so a re-upload effectively ADDS these as
-        // new tasks — any tasks not in the sheet stay exactly as they are in
-        // the database (with all their comments/attachments/assignees
-        // intact), just not visible in this Gantt view again until the tab
-        // is reloaded and re-fetches the full task list.
-        setScheduleRows(normalizedRowsToScheduleRows(normalized));
+        // Added below the existing schedule, never replacing it — see appendImportedRows.
+        const imported = normalizedRowsToScheduleRows(normalized);
+        setScheduleRows((rows) => appendImportedRows(rows, imported));
         setShowUploadDrawer(false);
       } catch (err) {
         console.error("Error parsing Excel file:", err);
@@ -1679,16 +1725,34 @@ const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onSc
     reader.readAsArrayBuffer(file);
   };
 
+  // Exports in the same format the importer reads, so a sheet exported from one project can be
+  // uploaded into another unchanged: real date cells (with the year), numeric Duration/Progress,
+  // and the ID / Parent ID / Predecessor ID columns that carry the hierarchy and dependencies.
+  // Parent rows whose dates come from their subtasks keep Start Date/Duration blank so they stay
+  // parent rows on import; End Date is for reading only (the importer works it out again).
   const handleExportCsv = () => {
-    const sheetRows = ganttTasks.map((t) => ({
-      "#": t.wbs,
-      "Task Name": t.text,
-      Status: STATUS_META[t.status].label,
-      Duration: t.durationLabel,
-      Start: t.startLabel,
-      End: t.endLabel,
-    }));
-    const worksheet = XLSX.utils.json_to_sheet(sheetRows);
+    const shownById = new Map(ganttTasks.map((t) => [t.id, t]));
+    const sheetRows = scheduleRows.map((row) => {
+      const shown = shownById.get(row.id);
+      const start = coerceDate(row.startDate);
+      const duration = row.duration === "" ? null : Number(row.duration);
+      const progress = row.progress === "" ? null : Number(row.progress);
+      const end =
+        shown == null ? null : shown.type === "milestone" ? shown.start : addDays(shown.end, -1);
+      return {
+        ID: row.id,
+        "#": shown?.wbs ?? "",
+        "Task Name": row.taskName,
+        Duration: duration != null && !isNaN(duration) ? duration : "",
+        "Start Date": start ?? "",
+        "End Date": end ?? "",
+        Progress: progress != null && !isNaN(progress) ? progress : "",
+        Status: STATUS_META[normalizeStatus(row.status)].label,
+        "Parent ID": row.parentId,
+        "Predecessor ID": row.predecessorId,
+      };
+    });
+    const worksheet = XLSX.utils.json_to_sheet(sheetRows, { cellDates: true, dateNF: "yyyy-mm-dd" });
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, "Schedule");
     XLSX.writeFile(workbook, `schedule-${projectId}.xlsx`);
@@ -2039,18 +2103,36 @@ const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onSc
           blank) is now shown by default instead of an upload prompt, so
           this only surfaces on demand via the toolbar's "Upload Excel
           Sheet" button. */}
-      <Drawer
-        open={showUploadDrawer}
-        onClose={() => setShowUploadDrawer(false)}
-        title="Upload Excel Sheet"
-        subtitle="Import or replace this project's schedule from a spreadsheet"
-        width={420}
-      >
-        <div className="p-5">
+      {showUploadDrawer && (
+        <div
+          className="fixed inset-0 z-[90] flex items-center justify-center p-4 backdrop-blur-sm bg-slate-900/50"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowUploadDrawer(false);
+          }}
+        >
+          <div className="flex flex-col w-full max-w-lg max-h-[90vh] overflow-hidden bg-white border rounded-xl shadow-2xl border-slate-200/70">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-slate-50/60">
+              <div>
+                <h3 className="font-semibold text-[15px] text-slate-900">Upload Excel Sheet</h3>
+                <p className="text-[12px] text-slate-500">Add tasks to this project's schedule from a spreadsheet</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowUploadDrawer(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+        <div className="p-5 overflow-y-auto">
           <input
             type="file"
             accept=".xlsx,.xls,.csv"
-            onChange={handleFileUpload}
+            onChange={(e) => {
+              handleFileUpload(e);
+              // Lets the same file be picked again later.
+              e.target.value = "";
+            }}
             className="hidden"
             id="excel-upload-drawer"
           />
@@ -2095,12 +2177,14 @@ const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onSc
               according to the dependency type and lag — duration always stays fixed; only the start date shifts.
             </p>
             <p className="mt-2 text-slate-400">
-              Uploading a sheet adds its rows as new tasks — it never updates or removes your existing schedule
-              tasks, even ones not included in the sheet.
+              Uploading a sheet adds its rows as new tasks below your existing schedule — nothing already in the
+              schedule is changed or removed.
             </p>
           </div>
         </div>
-      </Drawer>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
