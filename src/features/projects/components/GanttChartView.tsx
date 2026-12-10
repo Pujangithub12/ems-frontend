@@ -738,95 +738,44 @@ const GanttChartView: React.FC<GanttChartViewProps> = ({
       ),
     );
 
-    
+    // ---- Row drag-to-reorder ("marker" mode) -----------------------------------------------
+    // Rows stay put while dragging: a faded copy of the row follows the pointer, and dhtmlx draws
+    // a blue insertion line (gliding between rows, indented to the level the task will land at)
+    // or a blue box around a row when the drop would make the task its subtask. Nothing moves
+    // until the drop, so what the marker shows is exactly what happens.
     let draggingTaskId: string | null = null;
-    
-    let draggingOriginalParentId: string | null = null;
-    
-    let lastHoveredTaskId: string | null = null;
-    let dragHighlightEl: HTMLElement | null = null;
-    const clearDragHighlight = () => {
-      dragHighlightEl?.classList.remove("gantt-drop-target-row");
-      dragHighlightEl = null;
-    };
-    const handleDragMouseMove = (e: MouseEvent) => {
-      const hoveredId = gantt.locate(e);
-      if (hoveredId == null || String(hoveredId) === draggingTaskId) {
-        lastHoveredTaskId = null;
-        clearDragHighlight();
-        return;
-      }
-      lastHoveredTaskId = String(hoveredId);
-      const rowEl = gantt.getTaskRowNode(hoveredId);
-      if (rowEl === dragHighlightEl) return;
-      clearDragHighlight();
-      if (rowEl) {
-        rowEl.classList.add("gantt-drop-target-row");
-        dragHighlightEl = rowEl;
-      }
-    };
+    // Hierarchy rules (two levels): top-level tasks stay top-level, and subtasks stay subtasks
+    // of some top-level task. A target that breaks this is refused, so the marker simply stays
+    // on the last allowed position instead of showing somewhere the drop won't go.
+    let draggingWasTopLevel = false;
+    const isRoot = (parent: unknown) => parent == null || String(parent) === "0";
 
     eventIds.push(
       gantt.attachEvent("onRowDragStart", (id: string | number) => {
         draggingTaskId = String(id);
-        const parent = gantt.getTask(id).parent;
-        const parentStr = parent != null ? String(parent) : "0";
-        draggingOriginalParentId = parentStr === "0" ? null : parentStr;
-        // Re-render just this task's bar so its "lifted" look (driven by
-        // draggingTaskId, read in the task_class template above) shows up
-        // immediately rather than waiting for whatever next triggers a
-        // redraw.
+        draggingWasTopLevel = isRoot(gantt.getTask(id).parent);
+        // Re-render just this task's bar so its "lifted" look (task_class reads draggingTaskId)
+        // shows on the timeline straight away.
         gantt.refreshTask(id);
-        document.addEventListener("mousemove", handleDragMouseMove);
         return true;
       }),
     );
 
-    
+    eventIds.push(
+      gantt.attachEvent("onBeforeRowDragMove", (_id: string | number, parent: string | number) => {
+        if (draggingWasTopLevel) return isRoot(parent);
+        return !isRoot(parent) && gantt.isTaskExists(parent) && isRoot(gantt.getTask(parent).parent);
+      }),
+    );
+
     eventIds.push(
       gantt.attachEvent("onRowDragEnd", () => {
-        document.removeEventListener("mousemove", handleDragMouseMove);
-        clearDragHighlight();
-
         const order: { id: string; parentId: string | null }[] = [];
         gantt.eachTask((task: { id: string | number; parent?: string | number }) => {
-          const parentStr = task.parent != null ? String(task.parent) : "0";
-          order.push({ id: String(task.id), parentId: parentStr === "0" ? null : parentStr });
+          order.push({ id: String(task.id), parentId: isRoot(task.parent) ? null : String(task.parent) });
         });
-
-      
-        if (draggingTaskId) {
-          const entry = order.find((o) => o.id === draggingTaskId);
-          if (entry) {
-            if (draggingOriginalParentId === null) {
-              entry.parentId = null;
-            } else {
-              const parentById = new Map(order.map((o) => [o.id, o.parentId]));
-              
-              const hoveredIsTopLevelTask =
-                lastHoveredTaskId != null &&
-                lastHoveredTaskId !== draggingTaskId &&
-                parentById.get(lastHoveredTaskId) == null;
-              if (hoveredIsTopLevelTask) {
-                entry.parentId = lastHoveredTaskId;
-              } else {
-                const dhtmlxParentIsTopLevelTask =
-                  entry.parentId != null && parentById.get(entry.parentId) == null;
-                entry.parentId = dhtmlxParentIsTopLevelTask
-                  ? entry.parentId
-                  : draggingOriginalParentId;
-              }
-            }
-          }
-        }
-
         const draggedId = draggingTaskId;
         draggingTaskId = null;
-        draggingOriginalParentId = null;
-        lastHoveredTaskId = null;
-        // Clear the "lifted" look immediately (task_class now sees
-        // draggingTaskId as null again) rather than waiting for the next
-        // incidental re-render.
         if (draggedId) gantt.refreshTask(draggedId);
         onReorderRef.current?.(order);
       }),
@@ -915,8 +864,6 @@ const GanttChartView: React.FC<GanttChartViewProps> = ({
       readyRef.current = false;
       eventIds.forEach((eid) => gantt.detachEvent(eid));
       if (activeGanttEventIds === eventIds) activeGanttEventIds = [];
-      document.removeEventListener("mousemove", handleDragMouseMove);
-      clearDragHighlight();
       gantt.clearAll();
     };
   }, []);
@@ -932,7 +879,7 @@ const GanttChartView: React.FC<GanttChartViewProps> = ({
     // the same onAfterTaskUpdate/onTaskChange path drag-resize already used,
     // which now also recomputes dependent tasks' dates.
     gantt.config.drag_move = editable;
-    gantt.config.order_branch = editable;
+    gantt.config.order_branch = editable ? "marker" : false;
     gantt.config.order_branch_free = editable;
     if (readyRef.current) gantt.render();
   }, [editable]);
@@ -1225,7 +1172,7 @@ const GanttChartView: React.FC<GanttChartViewProps> = ({
         .gantt_grid_data .gantt_row {
           border-bottom: 1px solid #e2e8f0 !important;
         }
-        .gantt_grid_data .gantt_row.odd:not(.gantt-drop-target-row) {
+        .gantt_grid_data .gantt_row.odd {
           background: #fafbfc;
         }
         .gantt_grid_data .gantt_cell {
@@ -1233,7 +1180,7 @@ const GanttChartView: React.FC<GanttChartViewProps> = ({
           font-size: 12.5px;
           color: #0f172a;
         }
-        .gantt_grid_data .gantt_row:not(.gantt-drop-target-row):hover {
+        .gantt_grid_data .gantt_row:hover {
           background: #f1f5f9;
         }
         .gantt_grid_data .gantt_row.gantt_selected,
@@ -1574,18 +1521,39 @@ const GanttChartView: React.FC<GanttChartViewProps> = ({
         .gantt-editable .gantt_grid_data .gantt_row:hover {
           cursor: pointer;
         }
-        /* Applied to whichever row is currently under the pointer while
-           dragging another row over it (see onRowDragStart/handleDragMouseMove)
-           — shows where the dragged task will land if dropped now. */
-        .gantt-drop-target-row {
-          background: #e2e8f0 !important;
-        }
         
-        .gantt_drag_marker {
+        /* Insertion line / "drop as subtask" box shown while dragging a row. */
+        .gantt_drag_marker.gantt_grid_dnd_marker {
+          transition: top 0.12s ease-out, left 0.12s ease-out, height 0.12s ease-out;
+        }
+        .gantt_grid_dnd_marker_line {
+          height: 3px !important;
+          background-color: #2563eb !important;
+          border-radius: 2px;
+          box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18);
+        }
+        .gantt_grid_dnd_marker_line::before {
+          border-color: #2563eb !important;
+        }
+        .gantt_grid_dnd_marker_folder {
+          box-shadow: 0 0 0 2px #2563eb inset !important;
+          background: rgba(37, 99, 235, 0.08) !important;
+        }
+        /* The row being dragged, left in its original spot. */
+        .gantt_grid_data .gantt_row.gantt_transparent {
+          background: #eff6ff !important;
+        }
+        .gantt_grid_data .gantt_row.gantt_transparent .gantt_cell {
+          opacity: 0.45;
+        }
+        /* The copy of the row that follows the pointer. */
+        .gantt_drag_marker:not(.gantt_grid_dnd_marker) {
+          opacity: 0.95 !important;
+          border: 1px solid #93c5fd;
           background: #ffffff !important;
           border-radius: 6px !important;
           box-shadow: 0 16px 28px -8px rgba(15, 23, 42, 0.28), 0 4px 10px -2px rgba(15, 23, 42, 0.16) !important;
-          transform: scale(1.02) rotate(-0.6deg);
+          transform: scale(1.01);
           transition: transform 0.12s ease-out, box-shadow 0.12s ease-out;
         }
         /* The row's original spot fades while its ghost is being dragged,
