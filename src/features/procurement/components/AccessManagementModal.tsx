@@ -13,10 +13,11 @@ const PAGE_NAME: Record<AccessPage, string> = {
   "proforma-invoices": "Proforma Invoices",
   quotations: "Quotations",
   requisitions: "Requisitions",
+  "po-tracking": "Track PO",
 };
 
 /** On these pages only deleting is granted here; who can edit doesn't depend on it. */
-const DELETE_ONLY: AccessPage[] = ["quotations", "requisitions"];
+const DELETE_ONLY: AccessPage[] = ["quotations", "requisitions", "po-tracking"];
 
 /**
  * "Access management" for a whole page. On Quotations and Requisitions it only controls who can delete. On

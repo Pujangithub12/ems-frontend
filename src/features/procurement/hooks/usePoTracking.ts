@@ -4,6 +4,8 @@ import { useOrganizationId } from "../../../hooks/useOrganizationId";
 import {
   createPoTrackingEntry,
   deletePoTrackingEntry,
+  removePoTrackingRow,
+  restorePoTrackingRow,
   fetchPoTracking,
   savePoTracking,
   updatePoTrackingEntry,
@@ -20,25 +22,61 @@ export function usePoTrackingQuery() {
   });
 }
 
-/** Saves a row: a purchase order's tracking (purchaseOrderId), an existing manual entry (entryId), or a new entry (neither). */
+/**
+ * Saves a row: a purchase order's tracking (purchaseOrderId), an existing manual entry (entryId), or a new entry
+ * (neither). Only the fields given are changed, so one cell can be saved on its own.
+ */
 export function useSavePoTrackingMutation() {
   const wsId = useOrganizationId();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ purchaseOrderId, entryId, fields }: { purchaseOrderId?: number | null; entryId?: number | null; fields: PoTrackingFields & Partial<PoTrackingEntryFields> }) => {
-      if (purchaseOrderId != null) return savePoTracking(purchaseOrderId, fields);
-      const entry = { piNumber: null, projectName: null, vendorName: null, poNumber: null, ...fields };
-      return entryId != null ? updatePoTrackingEntry(entryId, entry) : createPoTrackingEntry(entry);
+    mutationFn: ({
+      purchaseOrderId,
+      entryId,
+      fields,
+    }: {
+      purchaseOrderId?: number | null;
+      entryId?: number | null;
+      fields: Partial<PoTrackingFields & PoTrackingEntryFields>;
+    }) => {
+      if (purchaseOrderId != null)
+        return savePoTracking(purchaseOrderId, fields);
+      return entryId != null
+        ? updatePoTrackingEntry(entryId, fields)
+        : createPoTrackingEntry(fields);
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.poTracking(wsId) }),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.poTracking(wsId) }),
   });
 }
 
-export function useDeletePoTrackingEntryMutation() {
+/** Deletes a row: a manual entry for good, a purchase order's row only from Track PO (restore brings it back). */
+export function useDeletePoTrackingRowMutation() {
   const wsId = useOrganizationId();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (entryId: number) => deletePoTrackingEntry(entryId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.poTracking(wsId) }),
+    mutationFn: ({
+      purchaseOrderId,
+      entryId,
+    }: {
+      purchaseOrderId: number | null;
+      entryId: number | null;
+    }) =>
+      purchaseOrderId != null
+        ? removePoTrackingRow(purchaseOrderId)
+        : deletePoTrackingEntry(entryId!),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.poTracking(wsId) }),
+  });
+}
+
+export function useRestorePoTrackingRowMutation() {
+  const wsId = useOrganizationId();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (purchaseOrderId: number) =>
+      restorePoTrackingRow(purchaseOrderId),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.poTracking(wsId) }),
   });
 }
