@@ -87,6 +87,10 @@ interface GanttChartViewProps {
    * rename) — NOT on every edit (e.g. clicking away doesn't fire this). Callers use
    * it to save immediately instead of waiting for an explicit Save action. */
   onCommitTaskName?: () => void;
+  /** Fires when a Duration cell's inline editor is committed (blur/Enter) with a new whole-day value. */
+  onDurationChange?: (id: string, days: number) => void;
+  /** Fires when a Start cell's inline editor is committed (blur/Enter) with a new "YYYY-MM-DD" date. */
+  onStartChange?: (id: string, startDate: string) => void;
 }
 
 /** Payload for onLinkEdit — everything a caller needs to render a type/lag edit popover anchored at the click position. */
@@ -107,7 +111,7 @@ const GRID_WIDTH_RATIO = 0.35;
 // previous inline literals) since the chart-height calculation below has to
 // stay in exact sync with whatever gantt.config.row_height/scale_height are
 // set to at init time.
-const ROW_HEIGHT = 38;
+const ROW_HEIGHT = 32;
 const SCALE_HEIGHT = 50;
 
 const LINK_TYPE_MAP: Record<GanttLink["type"], string> = {
@@ -192,6 +196,83 @@ function openTaskNameEditor(cell: HTMLElement | null, id: string | number, onEnt
   });
 
   return true;
+}
+
+/** Opens a spreadsheet-style inline editor (number or date input) over a Duration/Start grid
+ * cell. Commits once — on blur or Enter — never per keystroke; Escape cancels. `onCommit` only
+ * fires when the value actually changed and passes `isValid`. */
+function openValueEditor(
+  cell: HTMLElement | null,
+  kind: "number" | "date",
+  initial: string,
+  isValid: (value: string) => boolean,
+  onCommit: (value: string) => void,
+): boolean {
+  if (!cell || cell.querySelector("input")) return false;
+  const input = document.createElement("input");
+  input.type = kind;
+  if (kind === "number") {
+    input.min = "0";
+    input.step = "1";
+  }
+  input.value = initial;
+  input.className = "gantt-inline-text-editor gantt-inline-value-editor";
+  const host = cell.querySelector<HTMLElement>(".gantt_tree_content");
+  if (host) host.replaceWith(input);
+  else {
+    cell.innerHTML = "";
+    cell.appendChild(input);
+  }
+  input.focus();
+  if (kind === "number") input.select();
+  // Date cells open the calendar straight away. Runs inside the click, so the browser allows it.
+  if (kind === "date") {
+    try {
+      input.showPicker?.();
+    } catch {
+      /* older browsers: the user can still type or click the calendar icon */
+    }
+  }
+
+  let settled = false;
+  // A date picked from the calendar saves at once; a date being typed waits for blur/Enter, so
+  // half-typed years ("0002", "0020", ...) are never saved. `typing` tells the two apart.
+  let typing = false;
+  const commit = () => {
+    if (settled) return;
+    settled = true;
+    const value = input.value.trim();
+    gantt.render();
+    if (value !== initial && isValid(value)) onCommit(value);
+  };
+  input.addEventListener("blur", commit);
+  if (kind === "date") {
+    input.addEventListener("change", () => {
+      if (!typing) commit();
+    });
+  }
+  input.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      input.blur();
+    } else if (ev.key === "Escape") {
+      ev.preventDefault();
+      settled = true;
+      input.removeEventListener("blur", commit);
+      gantt.render();
+    } else if (ev.key !== "Tab") {
+      typing = true;
+    }
+  });
+  return true;
+}
+
+/** "YYYY-MM-DD" for a Date — the value format of <input type="date">. */
+function toDateInputValue(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 /** "YYYY-MM-DD 00:00" — matches gantt.config.date_format below. */
@@ -373,6 +454,8 @@ const GanttChartView: React.FC<GanttChartViewProps> = ({
   focusTaskId,
   onTaskFocusHandled,
   onCommitTaskName,
+  onDurationChange,
+  onStartChange,
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const readyRef = useRef(false);
@@ -401,6 +484,8 @@ const GanttChartView: React.FC<GanttChartViewProps> = ({
   const onGridHeaderClickRef = useRef(onGridHeaderClick);
   const onTaskFocusHandledRef = useRef(onTaskFocusHandled);
   const onCommitTaskNameRef = useRef(onCommitTaskName);
+  const onDurationChangeRef = useRef(onDurationChange);
+  const onStartChangeRef = useRef(onStartChange);
   const editableRef = useRef(editable);
   useEffect(() => {
     onLinkCreateRef.current = onLinkCreate;
@@ -418,8 +503,10 @@ const GanttChartView: React.FC<GanttChartViewProps> = ({
     onGridHeaderClickRef.current = onGridHeaderClick;
     onTaskFocusHandledRef.current = onTaskFocusHandled;
     onCommitTaskNameRef.current = onCommitTaskName;
+    onDurationChangeRef.current = onDurationChange;
+    onStartChangeRef.current = onStartChange;
     editableRef.current = editable;
-  }, [onLinkCreate, onLinkDelete, onLinkEdit, onTaskChange, onAddChildTask, onAddTaskBelow, onDeleteTask, onDuplicateTask, onStatusChange, onProgressChange, onSelectToggle, onReorder, onGridHeaderClick, onTaskFocusHandled, onCommitTaskName, editable]);
+  }, [onLinkCreate, onLinkDelete, onLinkEdit, onTaskChange, onAddChildTask, onAddTaskBelow, onDeleteTask, onDuplicateTask, onStatusChange, onProgressChange, onSelectToggle, onReorder, onGridHeaderClick, onTaskFocusHandled, onCommitTaskName, onDurationChange, onStartChange, editable]);
 
 
   // Row-options menu is dismissed by clicking outside it, scrolling, or Escape.
@@ -520,7 +607,7 @@ const GanttChartView: React.FC<GanttChartViewProps> = ({
     gantt.config.order_branch_free = true;
     gantt.config.show_progress = true;
     gantt.config.row_height = ROW_HEIGHT;
-    gantt.config.bar_height = 22;
+    gantt.config.bar_height = 20;
     gantt.config.scale_height = SCALE_HEIGHT;
     gantt.config.min_column_width = 34;
     
@@ -591,6 +678,34 @@ const GanttChartView: React.FC<GanttChartViewProps> = ({
           return false;
         }
         if (target.closest(".gantt_tree_icon")) return true; // expand/collapse arrow
+        // Duration / Start cells — click to edit in place. Works on parent rows too: giving a
+        // parent its own start/duration turns its rolled-up dates into real ones.
+        const valueCell = target.closest<HTMLElement>(
+          ".gantt_cell[data-column-name='durationLabel'], .gantt_cell[data-column-name='startLabel']",
+        );
+        if (valueCell) {
+          const task = gantt.getTask(id);
+          const rowId = String(id);
+          if (valueCell.dataset.columnName === "durationLabel") {
+            const days = task.type === "milestone" ? 0 : Number(task.duration) || 0;
+            openValueEditor(
+              valueCell,
+              "number",
+              String(days),
+              (v) => /^\d+$/.test(v),
+              (v) => onDurationChangeRef.current?.(rowId, Number(v)),
+            );
+          } else {
+            openValueEditor(
+              valueCell,
+              "date",
+              toDateInputValue(task.start_date as Date),
+              (v) => /^\d{4}-\d{2}-\d{2}$/.test(v),
+              (v) => onStartChangeRef.current?.(rowId, v),
+            );
+          }
+          return false;
+        }
         const cell = target.closest<HTMLElement>(
           ".gantt_cell[data-column-name='text']",
         );
@@ -921,6 +1036,7 @@ const GanttChartView: React.FC<GanttChartViewProps> = ({
       wbs: t.wbs,
       durationLabel: t.durationLabel,
       startLabel: t.startLabel,
+      endLabel: t.endLabel,
       isCritical: t.isCritical,
     }));
     const linkData = links.map((l) => ({
@@ -1075,11 +1191,18 @@ const GanttChartView: React.FC<GanttChartViewProps> = ({
         /* Grid header/row polish — lighter borders, roomier rows, a subtle
            hover highlight — matching the reference design's clean, airy
            table look instead of dhtmlx's tighter default grid chrome. */
+        /* Spreadsheet-style grid (left side): solid gridlines on every cell, a grey header band,
+           dark compact text, and a blue "active cell" outline while a cell is being edited. */
+        .gantt_grid_scale {
+          background: #f1f5f9 !important;
+        }
         .gantt_grid_head_cell {
           font-size: 12px;
           font-weight: 600;
-          color: #64748b;
-          border-color: #eef1f6 !important;
+          color: #1e293b;
+          background: #f1f5f9;
+          border-right: 1px solid #cbd5e1 !important;
+          border-bottom: 1px solid #cbd5e1 !important;
         }
         
         .gantt-day-scale-cell {
@@ -1099,12 +1222,34 @@ const GanttChartView: React.FC<GanttChartViewProps> = ({
           font-weight: 500;
           color: #94a3b8;
         }
+        .gantt_grid_data .gantt_row {
+          border-bottom: 1px solid #e2e8f0 !important;
+        }
+        .gantt_grid_data .gantt_row.odd:not(.gantt-drop-target-row) {
+          background: #fafbfc;
+        }
         .gantt_grid_data .gantt_cell {
-          border-color: #eef1f6 !important;
+          border-right: 1px solid #e2e8f0 !important;
           font-size: 12.5px;
+          color: #0f172a;
         }
         .gantt_grid_data .gantt_row:not(.gantt-drop-target-row):hover {
-          background: #f8fafc;
+          background: #f1f5f9;
+        }
+        .gantt_grid_data .gantt_row.gantt_selected,
+        .gantt_grid_data .gantt_row.gantt_selected .gantt_cell {
+          background: transparent;
+        }
+        .gantt_grid_data .gantt_cell:focus-within {
+          box-shadow: inset 0 0 0 2px #2563eb;
+          background: #fff;
+        }
+        /* Click-to-edit cells (edit mode only) get a text cursor so they read as editable. */
+        .gantt-editable .gantt_grid_data .gantt_cell[data-column-name='text'],
+        .gantt-editable .gantt_grid_data .gantt_cell[data-column-name='durationLabel'],
+        .gantt-editable .gantt_grid_data .gantt_cell[data-column-name='startLabel'],
+        .gantt-editable .gantt_grid_data .gantt_cell[data-column-name='progress'] {
+          cursor: pointer;
         }
         .gantt_task_row {
           border-color: #eef1f6 !important;
@@ -1123,12 +1268,17 @@ const GanttChartView: React.FC<GanttChartViewProps> = ({
           width: 100%;
           height: 100%;
           padding: 0 4px;
-          border: 1px solid #2563eb;
-          border-radius: 2px;
+          border: none;
+          border-radius: 0;
           outline: none;
           font: inherit;
           text-align: inherit;
           background: #fff;
+        }
+        .gantt-inline-value-editor {
+          text-align: center;
+          font-size: 12px;
+          min-width: 0;
         }
         .gantt-wbs-label {
           margin-right: 18px;
@@ -1262,15 +1412,22 @@ const GanttChartView: React.FC<GanttChartViewProps> = ({
           max-width: 100%;
           box-sizing: border-box;
           background: transparent;
-          padding: 2px 20px 2px 4px;
+          padding: 2px 0;
           border: none;
           font-size: 12px;
           font-weight: 600;
           line-height: 1.4;
+          text-align: center;
+          text-align-last: center;
+          outline: none;
           cursor: pointer;
-          background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%23334155' stroke-width='3'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
-          background-repeat: no-repeat;
-          background-position: right 6px center;
+        }
+        .gantt-status-select::-ms-expand {
+          display: none;
+        }
+        .gantt_cell[data-column-name='status'] {
+          padding-left: 4px !important;
+          padding-right: 4px !important;
         }
         
         .gantt-progress-value {
@@ -1280,23 +1437,61 @@ const GanttChartView: React.FC<GanttChartViewProps> = ({
         }
         .gantt-progress-input {
           width: 100%;
+          min-width: 0;
           box-sizing: border-box;
-          padding: 2px 6px;
-          font-size: 11px;
-          font-weight: 600;
+          padding: 2px 0;
+          -moz-appearance: textfield;
+          appearance: textfield;
+          font-size: 12px;
+          font-weight: 500;
           text-align: center;
-          border: 1px solid #e2e8f0;
-          border-radius: 4px;
-          color: #334155;
+          border: none;
+          border-radius: 0;
+          background: transparent;
+          color: #0f172a;
+          cursor: pointer;
+        }
+        /* No spin arrows — they ate most of the narrow column and hid the number. */
+        .gantt-progress-input::-webkit-outer-spin-button,
+        .gantt-progress-input::-webkit-inner-spin-button {
+          -webkit-appearance: none;
+          margin: 0;
+        }
+        input[type="number"].gantt-inline-value-editor {
+          -moz-appearance: textfield;
+          appearance: textfield;
+          padding: 0;
+        }
+        input[type="number"].gantt-inline-value-editor::-webkit-outer-spin-button,
+        input[type="number"].gantt-inline-value-editor::-webkit-inner-spin-button {
+          -webkit-appearance: none;
+          margin: 0;
+        }
+        input[type="date"].gantt-inline-value-editor {
+          padding: 0;
+          font-size: 11.5px;
+        }
+        input[type="date"].gantt-inline-value-editor::-webkit-calendar-picker-indicator {
+          margin: 0;
+          padding: 0;
+          width: 12px;
+        }
+        .gantt_cell[data-column-name='startLabel'],
+        .gantt_cell[data-column-name='endLabel'],
+        .gantt_cell[data-column-name='durationLabel'],
+        .gantt_cell[data-column-name='progress'] {
+          padding-left: 4px !important;
+          padding-right: 4px !important;
         }
         .gantt-progress-input:disabled {
-          background: #f8fafc;
           color: #94a3b8;
           cursor: not-allowed;
         }
         .gantt-progress-input:focus {
           outline: none;
-          border-color: #6366f1;
+        }
+        .gantt-progress-value {
+          color: #0f172a !important;
         }
         .gantt-select-checkbox {
           width: 14px;

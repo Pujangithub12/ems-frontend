@@ -214,11 +214,12 @@ type StatusFilter = "all" | ScheduleStatus;
  * (Gantt view only — the List view always shows every field, since it's the
  * one place that info is otherwise unavailable). Id/Task Name are never
  * toggleable: Id also houses the edit-mode row menu, Task Name is the point. */
-type ColumnFieldId = "status" | "duration" | "start";
+type ColumnFieldId = "status" | "duration" | "start" | "end";
 const COLUMN_FIELD_DEFS: { id: ColumnFieldId; label: string }[] = [
   { id: "status", label: "Status" },
   { id: "duration", label: "Duration" },
   { id: "start", label: "Start Date" },
+  { id: "end", label: "End Date" },
 ];
 
 // ---- Helpers -------------------------------------------------------------
@@ -555,6 +556,8 @@ function buildGanttData(normalizedRows: NormalizedRow[]): { tasks: GanttTask[]; 
       wbs: wbsById.get(row.id) ?? "",
       durationLabel: type === "milestone" ? "—" : `${row.duration ?? dayDiff(end, start)} day${(row.duration ?? 0) === 1 ? "" : "s"}`,
       startLabel: formatDateLabel(start),
+      // `end` is exclusive (the day after the last day), so the last working day is one before it.
+      endLabel: formatDateLabel(type === "milestone" ? start : addDays(end, -1)),
     });
   });
 
@@ -623,6 +626,10 @@ function dedupeRowIds(rows: ScheduleRow[]): ScheduleRow[] {
   });
 }
 
+/** Shared initial value for both the rows state and "last saved" ref, so an untouched,
+ * not-yet-loaded schedule never looks like an unsaved edit to the auto-save effect. */
+const NO_ROWS: ScheduleRow[] = [];
+
 // ---- Component -------------------------------------------------------------
 
 const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onScheduleUpdate }) => {
@@ -630,7 +637,15 @@ const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onSc
   // Admin/super_admin/finance can edit the chart directly, no separate "Edit Schedule" step —
   // everyone else sees it read-only.
   const canEditSchedule = user?.role === "admin" || user?.role === "super_admin" || user?.role === "finance";
-  const [scheduleRows, setScheduleRows] = useState<ScheduleRow[]>([]);
+  const [scheduleRows, setScheduleRows] = useState<ScheduleRow[]>(NO_ROWS);
+  // Auto-save bookkeeping: rowsRef always mirrors the latest rows; savedRowsRef is the rows array
+  // last known to match the server. Any committed edit produces a new array, so
+  // `rowsRef.current !== savedRowsRef.current` means "there is something to save".
+  const rowsRef = useRef(scheduleRows);
+  rowsRef.current = scheduleRows;
+  const savedRowsRef = useRef<ScheduleRow[]>(NO_ROWS);
+  // Latest chart rows as displayed (used to fill in a parent row's rolled-up dates on edit).
+  const ganttTasksRef = useRef<GanttTask[]>([]);
   const [zoomLevel, setZoomLevel] = useState<ZoomLevel>("day");
   // Fixed to "gantt" — the List view toggle was removed, so this is no longer user-switchable,
   // but the conditional column/rendering logic below still keys off it. useState (rather than a
@@ -651,7 +666,7 @@ const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onSc
   // fixed-positioned off that button's rect rather than inline in the toolbar.
   // Status starts visible (it always was, before it became toggleable) —
   // Duration/Start still start hidden, unchanged.
-  const [visibleFields, setVisibleFields] = useState<Set<ColumnFieldId>>(new Set(["status"]));
+  const [visibleFields, setVisibleFields] = useState<Set<ColumnFieldId>>(new Set());
   const [showColumnsMenu, setShowColumnsMenu] = useState(false);
   const [columnsMenuAnchor, setColumnsMenuAnchor] = useState<{ top: number; left: number } | null>(null);
   const columnsMenuRef = useRef<HTMLDivElement>(null);
@@ -741,9 +756,12 @@ const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onSc
   const saveScheduleMutation = useSaveScheduleMutation(projectId);
 
   useEffect(() => {
-    if (scheduleQuery.data && scheduleQuery.data.tasks.length > 0) {
-      setScheduleRows(dtoToRows(scheduleQuery.data));
-    }
+    if (!scheduleQuery.data) return;
+    // Never clobber local edits that haven't been saved yet with a server copy.
+    if (rowsRef.current !== savedRowsRef.current) return;
+    const rows = dtoToRows(scheduleQuery.data);
+    savedRowsRef.current = rows;
+    setScheduleRows(rows);
   }, [scheduleQuery.data]);
 
   // Columns menu dismisses on outside click, scroll, or Escape — same as the
@@ -850,6 +868,7 @@ const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onSc
   // Client-side CPM (dhtmlx-gantt's built-in critical path is Pro-only —
   // see criticalPath.ts) — recomputed on every schedule edit since
   // scheduleRows already drives everything else.
+  ganttTasksRef.current = ganttTasksRaw;
   const criticalPathResult = useMemo(() => computeCriticalPath(scheduleRows), [scheduleRows]);
   const [showCriticalPath, setShowCriticalPath] = useState(true);
   const ganttTasks = useMemo(
@@ -954,7 +973,8 @@ const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onSc
             {
               id: "status",
               header: "Status",
-              width: 170,
+              width: 100,
+              fixedWidth: true,
               align: "center" as const,
               render: (t: GanttTask) => {
                 const meta = STATUS_META[t.status];
@@ -983,7 +1003,7 @@ const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onSc
       {
         id: "progress",
         header: "Progress",
-        width: 120,
+        width: 80,
         // Fixed so this never gets squeezed by the proportional width split on a narrow
         // viewport — a clipped "20%" reading "2 " is far worse than Task Name/Status giving up
         // a few pixels instead.
@@ -1007,10 +1027,14 @@ const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onSc
       // columns menu (visibleFields), since Duration/Start are largely
       // redundant with the chart's own bars there.
       ...(viewTab === "list" || visibleFields.has("duration")
-        ? [{ id: "durationLabel", header: "Duration", width: 90, align: "center" as const }]
+        ? [{ id: "durationLabel", header: "Duration", width: 80, fixedWidth: true, align: "center" as const }]
         : []),
       ...(viewTab === "list" || visibleFields.has("start")
-        ? [{ id: "startLabel", header: "Start", width: 84, align: "center" as const }]
+        ? [{ id: "startLabel", header: "Start", width: 100, fixedWidth: true, align: "center" as const }]
+        : []),
+      // Read-only — always worked out from Start + Duration.
+      ...(viewTab === "list" || visibleFields.has("end")
+        ? [{ id: "endLabel", header: "End", width: 80, fixedWidth: true, align: "center" as const }]
         : []),
       // Trailing column (Gantt view only) — the header embeds a plain "+"
       // button (raw HTML; dhtmlx renders column labels unescaped) that opens
@@ -1259,7 +1283,7 @@ const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onSc
   }, []);
 
   const persistSchedule = useCallback(
-    async (rows: ScheduleRow[]) => {
+    async (rows: ScheduleRow[], { replaceLocal = false }: { replaceLocal?: boolean } = {}) => {
       if (!projectId) {
         setBackendError("No project selected — cannot save the schedule.");
         setSaveStatus("error");
@@ -1269,7 +1293,16 @@ const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onSc
       setBackendError(null);
       try {
         const saved = await saveScheduleMutation.mutateAsync(rowsToDto(dedupeRowIds(rows)));
-        setScheduleRows(dtoToRows(saved));
+        if (replaceLocal || rowsRef.current === rows) {
+          const next = dtoToRows(saved);
+          savedRowsRef.current = next;
+          rowsRef.current = next;
+          setScheduleRows(next);
+        } else {
+          // Edited again while this save was in flight — keep the newer local rows; the
+          // auto-save loop below picks them up next.
+          savedRowsRef.current = rows;
+        }
         setSaveStatus("saved");
         setTimeout(() => setSaveStatus((s) => (s === "saved" ? "idle" : s)), 2500);
         onScheduleUpdate?.();
@@ -1317,7 +1350,7 @@ const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onSc
         }
       }
 
-      await persistSchedule(withoutRows(scheduleRows, idsToRemove));
+      await persistSchedule(withoutRows(scheduleRows, idsToRemove), { replaceLocal: true });
     },
     [scheduleRows, persistSchedule],
   );
@@ -1362,7 +1395,7 @@ const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onSc
         }
       }
 
-      await persistSchedule(withoutRows(scheduleRows, idsToRemove));
+      await persistSchedule(withoutRows(scheduleRows, idsToRemove), { replaceLocal: true });
       rowSelection.clear();
       setPendingBulkDelete(false);
       onScheduleUpdate?.();
@@ -1487,12 +1520,72 @@ const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onSc
     });
   }, []);
 
-  // The chart is editable immediately (see canEditSchedule above), so this is now a plain explicit
-  // save — no more mode toggle to flip off first. Save status still surfaces via the
-  // backendError banner below and the button's own label (see saveStatus).
-  const handleSaveSchedule = useCallback(() => {
-    persistSchedule(scheduleRows).catch(() => {});
-  }, [persistSchedule, scheduleRows]);
+  // Inline Duration / Start edits (click the cell, type, then leave it or press Enter). Changing
+  // either one cascades to dependent tasks, same as dragging the bar.
+  // A parent row with no dates of its own shows dates rolled up from its subtasks. Editing one
+  // field there fills the other from what's on screen, so the row gets real dates of its own.
+  const fillDates = (row: ScheduleRow, patch: Partial<ScheduleRow>): ScheduleRow => {
+    const shown = ganttTasksRef.current.find((t) => t.id === row.id);
+    const next = { ...row, ...patch };
+    if (shown && !next.startDate) next.startDate = formatDateInput(shown.start);
+    if (shown && next.duration === "") next.duration = String(dayDiff(shown.end, shown.start));
+    return next;
+  };
+  const handleDurationChange = useCallback((id: string, days: number) => {
+    setScheduleRows((rows) =>
+      recalcAfterTaskEdit(
+        rows.map((row) => (row.id === id ? fillDates(row, { duration: String(days) }) : row)),
+        id,
+      ),
+    );
+  }, []);
+  const handleStartChange = useCallback((id: string, startDate: string) => {
+    setScheduleRows((rows) =>
+      recalcAfterTaskEdit(
+        rows.map((row) => (row.id === id ? fillDates(row, { startDate }) : row)),
+        id,
+      ),
+    );
+  }, []);
+
+  // ---- Auto-save --------------------------------------------------------------
+  // There is no Save button: every edit is committed to scheduleRows only when the user leaves a
+  // cell (blur / Enter / a select's change / a finished drag), never per keystroke, and each such
+  // commit is saved shortly after. Saves run one at a time; edits made while one is in flight are
+  // picked up by the loop when it finishes.
+  const savingRef = useRef(false);
+  const flushSave = useCallback(async () => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    try {
+      while (rowsRef.current !== savedRowsRef.current) {
+        await persistSchedule(rowsRef.current);
+      }
+    } catch {
+      // persistSchedule already surfaced the error; the next edit retries.
+    } finally {
+      savingRef.current = false;
+    }
+  }, [persistSchedule]);
+  const flushSaveRef = useRef(flushSave);
+  flushSaveRef.current = flushSave;
+
+  useEffect(() => {
+    // Only once the saved schedule has loaded — saving before that would full-replace the
+    // project's schedule with an empty/partial one.
+    if (!canEditSchedule || !scheduleQuery.isSuccess) return;
+    if (scheduleRows === savedRowsRef.current) return;
+    const timer = setTimeout(() => void flushSaveRef.current(), 300);
+    return () => clearTimeout(timer);
+  }, [scheduleRows, canEditSchedule, scheduleQuery.isSuccess]);
+
+  // Leaving the tab within that short delay still saves the last edit.
+  useEffect(
+    () => () => {
+      if (rowsRef.current !== savedRowsRef.current) void flushSaveRef.current();
+    },
+    [],
+  );
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -1593,6 +1686,7 @@ const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onSc
       Status: STATUS_META[t.status].label,
       Duration: t.durationLabel,
       Start: t.startLabel,
+      End: t.endLabel,
     }));
     const worksheet = XLSX.utils.json_to_sheet(sheetRows);
     const workbook = XLSX.utils.book_new();
@@ -1707,32 +1801,30 @@ const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onSc
                 Add Task
               </button>
 
-              <button
-                onClick={handleSaveSchedule}
-                disabled={saveStatus === "saving"}
-                tabIndex={editMode ? 0 : -1}
-                aria-hidden={!editMode}
-                className={`flex items-center justify-center gap-1.5 ml-0.5 px-2.5 py-1.5 min-w-[96px] text-[12px] font-medium rounded-md transition-colors disabled:opacity-60 text-white bg-blue-900 hover:bg-blue-800 ${
-                  editMode ? "" : "invisible"
-                }`}
-              >
-                {saveStatus === "saving" ? (
-                  <>
-                    <CloudUpload className="w-3 h-3 animate-pulse" />
-                    Saving...
-                  </>
-                ) : saveStatus === "saved" ? (
-                  <>
-                    <Check className="w-3 h-3" />
-                    Saved
-                  </>
-                ) : (
-                  <>
-                    <CloudUpload className="w-3 h-3" />
-                    Save
-                  </>
-                )}
-              </button>
+              {editMode && saveStatus !== "idle" && (
+                <span
+                  className={`flex items-center gap-1 ml-1 px-1 text-[11px] ${
+                    saveStatus === "error" ? "text-rose-600" : "text-slate-500"
+                  }`}
+                >
+                  {saveStatus === "saving" ? (
+                    <>
+                      <CloudUpload className="w-3 h-3 animate-pulse" />
+                      Saving…
+                    </>
+                  ) : saveStatus === "saved" ? (
+                    <>
+                      <Check className="w-3 h-3" />
+                      Saved
+                    </>
+                  ) : (
+                    <>
+                      <AlertCircle className="w-3 h-3" />
+                      Not saved
+                    </>
+                  )}
+                </span>
+              )}
             </div>
           </div>
 
@@ -1818,7 +1910,8 @@ const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onSc
                   onGridHeaderClick={handleGridHeaderClick}
                   focusTaskId={focusTaskId}
                   onTaskFocusHandled={handleTaskFocusHandled}
-                  onCommitTaskName={handleSaveSchedule}
+                  onDurationChange={handleDurationChange}
+                  onStartChange={handleStartChange}
                 />
               </div>
             </div>

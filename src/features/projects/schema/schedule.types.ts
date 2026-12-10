@@ -50,6 +50,9 @@ export interface GanttTask {
   wbs: string;
   durationLabel: string;
   startLabel: string;
+  /** Last working day of the task (inclusive): start + duration - 1, or the start itself for a
+   * milestone. Derived for display only — never stored. */
+  endLabel: string;
   /** Only populated on the raw task object dhtmlx hands back to column
    * `render`/template callbacks (see GanttChartView) — dhtmlx's own built-in
    * "progress"/"type" fields don't hold our percent value / "summary" label,
