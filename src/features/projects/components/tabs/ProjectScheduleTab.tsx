@@ -106,6 +106,10 @@ interface NormalizedRow {
   predecessorId?: string | number;
   progress?: number | string;
   status?: string;
+  /** Outline number ("1", "1.2", "1.2.3") — the "#" column of our own export, or a WBS /
+   * outline-number column from other tools. Used to rebuild subtasks when a sheet has no
+   * Parent ID column. */
+  wbs?: string | number;
 }
 
 interface ParsedRow {
@@ -154,6 +158,14 @@ const HEADER_ALIASES: Record<string, keyof NormalizedRow> = {
   "% done": "progress",
   complete: "progress",
   status: "status",
+  "#": "wbs",
+  wbs: "wbs",
+  "wbs code": "wbs",
+  "outline number": "wbs",
+  "outline no": "wbs",
+  "s.n.": "wbs",
+  "s.n": "wbs",
+  "sn": "wbs",
 };
 
 const REQUIRED_CANONICAL_COLUMNS: (keyof NormalizedRow)[] = ["taskName"];
@@ -312,17 +324,51 @@ function normalizeStatus(raw: string | undefined | null): ScheduleStatus {
 
 /** Convert normalized rows (from an Excel upload) into editable ScheduleRow
  * form so they can be shown/edited in the same modal used for manual entry. */
+/** "3", 3, "3 days", "1 day" -> "3"/"1"; "—"/"-" (how milestones were exported) -> "0". */
+function normalizeDuration(value: unknown): string {
+  if (value == null || value === "") return "";
+  if (typeof value === "number") return String(value);
+  const text = String(value).trim();
+  if (/^[—–-]$/.test(text)) return "0";
+  const m = /^(\d+(?:\.\d+)?)/.exec(text);
+  return m ? m[1] : "";
+}
+
 function normalizedRowsToScheduleRows(rows: NormalizedRow[]): ScheduleRow[] {
-  return rows.map((row) => ({
+  const out: ScheduleRow[] = rows.map((row) => ({
     id: row.id != null ? String(row.id).trim() : "",
     taskName: row.taskName != null ? String(row.taskName).trim() : "",
-    duration: row.duration != null && row.duration !== "" ? String(row.duration) : "",
+    duration: normalizeDuration(row.duration),
     startDate: formatDateInput(coerceDate(row.startDate)),
     parentId: row.parentId != null ? String(row.parentId).trim() : "",
     predecessorId: row.predecessorId != null ? String(row.predecessorId).trim() : "",
     progress: row.progress != null && row.progress !== "" ? String(row.progress) : "",
     status: normalizeStatus(row.status),
   }));
+
+  // No Parent IDs in the sheet: rebuild subtasks from outline numbers instead — the "#"/WBS
+  // column, or the ID column itself when it's numbered "1", "1.1", "1.2". "1.2" is a subtask of
+  // "1", "1.2.3" of "1.2", and so on.
+  if (out.some((r) => r.parentId)) return out;
+  const codes = rows.map((row, i) => {
+    const raw = row.wbs ?? out[i].id;
+    const code = raw != null ? String(raw).trim() : "";
+    return /^\d+(\.\d+)*$/.test(code) ? code : "";
+  });
+  if (!codes.some((c) => c.includes("."))) return out;
+  const idByCode = new Map<string, string>();
+  out.forEach((r, i) => {
+    if (!codes[i]) return;
+    if (!r.id) r.id = codes[i];
+    if (!idByCode.has(codes[i])) idByCode.set(codes[i], r.id);
+  });
+  out.forEach((r, i) => {
+    const code = codes[i];
+    if (!code.includes(".")) return;
+    const parentId = idByCode.get(code.slice(0, code.lastIndexOf(".")));
+    if (parentId && parentId !== r.id) r.parentId = parentId;
+  });
+  return out;
 }
 
 /** Prepares uploaded rows to be ADDED to an existing schedule: every imported row gets a fresh
@@ -607,12 +653,27 @@ function buildGanttData(normalizedRows: NormalizedRow[]): { tasks: GanttTask[]; 
     });
   });
 
-  // Parent (summary) rows should appear before their children in the array.
-  tasks.sort((a, b) => {
-    if (a.type === "summary" && b.type !== "summary") return -1;
-    if (a.type !== "summary" && b.type === "summary") return 1;
-    return 0;
+  // Order the tasks as the tree is shown: top-level tasks in their saved order, each followed by
+  // its own subtasks (also in saved order). Parents always come before their children, but —
+  // unlike sorting every parent to the top — a task dragged above a parent row stays there.
+  const childrenOf = new Map<string, GanttTask[]>();
+  tasks.forEach((t) => {
+    const key = String(t.parent);
+    const list = childrenOf.get(key) ?? [];
+    list.push(t);
+    childrenOf.set(key, list);
   });
+  const ordered: GanttTask[] = [];
+  const emitted = new Set<string>();
+  const emit = (t: GanttTask) => {
+    if (emitted.has(t.id)) return;
+    emitted.add(t.id);
+    ordered.push(t);
+    (childrenOf.get(t.id) ?? []).forEach(emit);
+  };
+  (childrenOf.get("0") ?? []).forEach(emit);
+  tasks.forEach(emit); // anything left over (e.g. a parent cycle) keeps its place at the end
+  tasks.splice(0, tasks.length, ...ordered);
 
   // --- Step 4: build dependency links ---
   const links: GanttLink[] = [];
