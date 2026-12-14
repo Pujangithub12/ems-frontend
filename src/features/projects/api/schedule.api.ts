@@ -17,6 +17,9 @@ export interface ScheduleTaskDto {
   predecessorId: string | null;
   progress: number | null;
   status: string;
+  baselineStart?: string | null;
+  baselineEnd?: string | null;
+  notes?: string | null;
 }
 
 /** Wire shape for a single dependency link. */
@@ -49,6 +52,9 @@ export function rowsToDto(rows: ScheduleRow[]): ScheduleDto {
         ? null
         : Math.max(0, Math.min(100, Number(row.progress))),
     status: row.status.trim() === "" ? "to_do" : row.status.trim(),
+    baselineStart: row.baselineStart?.trim() || null,
+    baselineEnd: row.baselineEnd?.trim() || null,
+    notes: row.notes?.trim() || null,
   }));
 
   const links: ScheduleTaskLinkDto[] = rows.flatMap((row) =>
@@ -81,6 +87,9 @@ export function dtoToRows(dto: ScheduleDto): ScheduleRow[] {
     predecessorId: formatPredecessorList(tokensBySuccessor.get(task.id) ?? []),
     progress: task.progress != null ? String(task.progress) : "",
     status: task.status ?? "",
+    baselineStart: task.baselineStart ?? "",
+    baselineEnd: task.baselineEnd ?? "",
+    notes: task.notes ?? "",
   }));
 }
 

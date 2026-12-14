@@ -15,6 +15,10 @@ export interface ScheduleRow {
   progress: string;
   /** "to_do" | "in_progress" | "on_hold" | "completed", or "" (treated as "to_do"). */
   status: string;
+  /** Saved baseline (plan) dates, "YYYY-MM-DD" or "". */
+  baselineStart?: string;
+  baselineEnd?: string;
+  notes?: string;
 }
 
 export function emptyScheduleRow(): ScheduleRow {
