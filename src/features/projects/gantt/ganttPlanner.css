@@ -1336,3 +1336,92 @@ body.gp-row-dragging * {
 .gpx .btn.strong {
   font-weight: 600;
 }
+
+/* Date cell calendar (rendered into <body>, see DatePopover) */
+.gpx .gp-cal {
+  position: fixed;
+  z-index: 200;
+  width: 236px;
+  padding: 8px;
+  background: #fff;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(16, 24, 40, 0.2);
+  font-size: 0.82rem;
+  color: var(--ink);
+  user-select: none;
+}
+.gpx .gp-cal-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-bottom: 6px;
+}
+.gpx .gp-cal-title {
+  flex: 1;
+  text-align: center;
+  font-weight: 600;
+}
+.gpx .gp-cal-nav {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink-2);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.gpx .gp-cal-nav:hover {
+  background: #eef2f7;
+  color: var(--ink);
+}
+.gpx .gp-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+.gpx .gp-cal-wd {
+  text-align: center;
+  font-size: 0.72rem;
+  color: var(--ink-2);
+  padding: 2px 0 4px;
+}
+.gpx .gp-cal-day {
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+}
+.gpx .gp-cal-day:hover {
+  background: #eef3fb;
+}
+.gpx .gp-cal-day.out {
+  color: #b3bac6;
+}
+.gpx .gp-cal-day.sat {
+  color: #c2302f;
+}
+.gpx .gp-cal-day.out.sat {
+  color: #e3a8a8;
+}
+.gpx .gp-cal-day.today {
+  box-shadow: inset 0 0 0 1px var(--blue);
+}
+.gpx .gp-cal-day.sel,
+.gpx .gp-cal-day.sel:hover {
+  background: var(--blue);
+  color: #fff;
+}
+.gpx .gp-cal-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}

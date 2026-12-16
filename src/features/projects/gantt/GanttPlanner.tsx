@@ -8,6 +8,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { STATUS_META, type ScheduleStatus } from "../schema/schedule.types";
 import { LINK_TYPE_LABELS, type ScheduleLinkType } from "../utils/predecessorTokens";
 import {
@@ -1799,21 +1800,12 @@ function CellEditor({
   onDone: (v: string | null, dir: Move) => void;
 }) {
   const isDate = col === "startDate" || col === "endDate";
-  // typing into a date cell switches to free text (e.g. "15 Jan 27" or "2027-01-15")
-  const [v, setV] = useState(initial);
+  // A date cell is a text box (type "15 Jan 27", "2027-01-15", "15/01/2027"...) with our own calendar under it.
+  // Started by typing, the typed character replaces the date; otherwise the current date is shown, selected.
+  const [v, setV] = useState(() => (isDate && !replace ? longDate(initial) : initial));
   const done = useRef(false);
   const inputRef = useRef<HTMLInputElement>(null);
-  const pickerShown = useRef(false);
-  useEffect(() => {
-    const el = inputRef.current;
-    if (!openPicker || el?.type !== "date" || pickerShown.current) return;
-    pickerShown.current = true; // opening the calendar uses up the click, so only try once
-    try {
-      el.showPicker();
-    } catch {
-      // older browsers: the field is still focused and can be typed into
-    }
-  }, [openPicker]);
+  void openPicker; // the calendar always shows while a date cell is being edited
   const finish = (val: string | null, dir: Move = null) => {
     if (done.current) return;
     done.current = true;
@@ -1855,31 +1847,155 @@ function CellEditor({
         ))}
       </select>
     );
-  const typedDate = isDate && replace;
   return (
-    <input
-      ref={inputRef}
-      className="xl-input"
-      autoFocus
-      type={isDate && !typedDate ? "date" : "text"}
-      inputMode={col === "duration" || col === "progress" ? "numeric" : undefined}
-      placeholder={typedDate ? "e.g. 15 Jan 27" : undefined}
-      value={v}
-      onFocus={(e) => {
-        if (replace && e.target.type === "text") {
-          const n = e.target.value.length;
-          e.target.setSelectionRange(n, n);
-        } else if (!replace && e.target.type === "text") e.target.select();
-      }}
-      onChange={(e) => {
-        setV(e.target.value);
-        // a date chosen in the calendar is saved straight away
-        const val = e.target.value;
-        if (e.target.type === "date" && /^\d{4}-\d{2}-\d{2}$/.test(val) && Number(val.slice(0, 4)) >= 1900) finish(val);
-      }}
-      onBlur={() => finish(v)}
-      onKeyDown={keys}
-    />
+    <>
+      <input
+        ref={inputRef}
+        className="xl-input"
+        autoFocus
+        type="text"
+        inputMode={col === "duration" || col === "progress" ? "numeric" : undefined}
+        placeholder={isDate ? "e.g. 15 Jan 27" : undefined}
+        value={v}
+        onFocus={(e) => {
+          if (replace) {
+            const n = e.target.value.length;
+            e.target.setSelectionRange(n, n);
+          } else e.target.select();
+        }}
+        onChange={(e) => setV(e.target.value)}
+        onBlur={() => finish(v)}
+        onKeyDown={keys}
+      />
+      {isDate && (
+        <DatePopover
+          anchor={inputRef}
+          value={parseLooseDate(v) ?? (replace ? null : initial || null)}
+          onPick={(d) => finish(d)}
+        />
+      )}
+    </>
+  );
+}
+
+/** "13 Dec 2026" — what a date cell shows while it is being edited (parseLooseDate reads it back). */
+const longDate = (s?: string) =>
+  parseDate(s)?.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) ?? (s || "");
+
+const WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"];
+
+/**
+ * Calendar under a date cell. Rendered into <body> (cells clip their contents) and positioned against the cell.
+ * Pressing anywhere in it is cancelled so the text box keeps focus: changing month never ends the edit, and only
+ * clicking a day (or Today) picks a date.
+ */
+function DatePopover({
+  anchor,
+  value,
+  onPick,
+}: {
+  anchor: React.RefObject<HTMLInputElement>;
+  value: string | null;
+  onPick: (iso: string) => void;
+}) {
+  const sel = parseDate(value ?? undefined);
+  const [view, setView] = useState(() => monthStart(sel ?? new Date()));
+  // follow the typed date to its month
+  useEffect(() => {
+    if (sel) setView((cur) => (cur.getFullYear() === sel.getFullYear() && cur.getMonth() === sel.getMonth() ? cur : monthStart(sel)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value]);
+
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const place = () => {
+      const r = anchor.current?.getBoundingClientRect();
+      if (!r) return;
+      const W = 236;
+      const H = 270;
+      const below = r.bottom + 4;
+      const top = below + H > window.innerHeight && r.top - H - 4 > 0 ? r.top - H - 4 : below;
+      setPos({ left: Math.min(Math.max(r.left, 4), window.innerWidth - W - 4), top });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true); // the chart scrolls inside its own box
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [anchor]);
+
+  const t0 = today();
+  const first = new Date(view.getFullYear(), view.getMonth(), 1 - view.getDay()); // the Sunday on or before the 1st
+  const days = Array.from({ length: 42 }, (_, i) => new Date(first.getFullYear(), first.getMonth(), first.getDate() + i));
+  const shift = (n: number) => setView((d) => new Date(d.getFullYear(), d.getMonth() + n, 1));
+  // keep the focus in the text box and keep these events away from the grid underneath (React passes portal
+  // events up through the component tree)
+  const hold = (e: React.SyntheticEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  if (!pos) return null;
+  return createPortal(
+    <div className="gpx">
+      <div
+        className="gp-cal"
+        style={{ left: pos.left, top: pos.top }}
+        onMouseDown={hold}
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-label="Choose a date"
+      >
+        <div className="gp-cal-head">
+          <button type="button" className="gp-cal-nav" onClick={() => shift(-12)} title="Previous year" aria-label="Previous year">
+            «
+          </button>
+          <button type="button" className="gp-cal-nav" onClick={() => shift(-1)} title="Previous month" aria-label="Previous month">
+            ‹
+          </button>
+          <span className="gp-cal-title">{view.toLocaleDateString("en-GB", { month: "long", year: "numeric" })}</span>
+          <button type="button" className="gp-cal-nav" onClick={() => shift(1)} title="Next month" aria-label="Next month">
+            ›
+          </button>
+          <button type="button" className="gp-cal-nav" onClick={() => shift(12)} title="Next year" aria-label="Next year">
+            »
+          </button>
+        </div>
+        <div className="gp-cal-grid">
+          {WEEKDAYS.map((w) => (
+            <span key={w} className="gp-cal-wd">
+              {w}
+            </span>
+          ))}
+          {days.map((d) => {
+            const k = toISO(d);
+            const cls = [
+              "gp-cal-day",
+              d.getMonth() !== view.getMonth() ? "out" : "",
+              k === t0 ? "today" : "",
+              k === value ? "sel" : "",
+              d.getDay() === 6 ? "sat" : "",
+            ].join(" ");
+            return (
+              <button key={k} type="button" className={cls} onClick={() => onPick(k)}>
+                {d.getDate()}
+              </button>
+            );
+          })}
+        </div>
+        <div className="gp-cal-foot">
+          <button type="button" className="link small" onClick={() => onPick(t0)}>
+            Today
+          </button>
+          <span className="muted small">Type a date or pick one</span>
+        </div>
+      </div>
+    </div>,
+    document.body,
   );
 }
 
