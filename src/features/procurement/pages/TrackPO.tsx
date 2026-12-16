@@ -41,7 +41,12 @@ import type {
   PoTrackingScope,
 } from "../api/poTracking.api";
 import { inputCls, labelCls, primaryBtnCls } from "../utils/poFormUi";
-import { PurchaseOrderDetailModal } from "./PurchaseOrderDetail";
+import PdfPreviewModal from "../components/PdfPreviewModal";
+import { preloadPdfFonts } from "../pdf/pdfFonts";
+
+const generatePoPdf = (id: number) => import("../pdf/generatePdf").then((m) => m.generatePurchaseOrderPdf(id));
+// Warm the PDF fonts so clicking a PO number opens its PDF quickly.
+preloadPdfFonts();
 
 const STATUS_LABEL: Record<PurchaseOrderStatus, string> = {
   created: "Created",
@@ -478,7 +483,8 @@ const TrackPO: React.FC = () => {
   const [refreshing, setRefreshing] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [openPoId, setOpenPoId] = useState<number | null>(null);
+  /** The PO whose PDF is open (clicking a PO number). */
+  const [pdfPo, setPdfPo] = useState<{ id: number; label: string } | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<PoTrackingRow | null>(
     null,
@@ -1082,10 +1088,10 @@ const TrackPO: React.FC = () => {
                                     <button
                                       onClick={(e) => {
                                         e.stopPropagation();
-                                        setOpenPoId(r.purchaseOrderId);
+                                        if (r.purchaseOrderId != null) setPdfPo({ id: r.purchaseOrderId, label: poLabel(r) });
                                       }}
                                       className="font-medium text-blue-900 hover:underline"
-                                      title={`Open the purchase order (${statusLabel(r.status)})`}
+                                      title={`Open the purchase order PDF (${statusLabel(r.status)})`}
                                     >
                                       {shown.text}
                                     </button>
@@ -1128,13 +1134,11 @@ const TrackPO: React.FC = () => {
           onClose={() => setAdding(false)}
         />
       )}
-      {openPoId != null && (
-        <PurchaseOrderDetailModal
-          poId={openPoId}
-          onClose={() => {
-            setOpenPoId(null);
-            void query.refetch();
-          }}
+      {pdfPo && (
+        <PdfPreviewModal
+          generate={() => generatePoPdf(pdfPo.id)}
+          fileName={`${pdfPo.label.replace(/[\\/#]/g, "-").trim()}.pdf`}
+          onClose={() => setPdfPo(null)}
         />
       )}
       <ConfirmationModal
