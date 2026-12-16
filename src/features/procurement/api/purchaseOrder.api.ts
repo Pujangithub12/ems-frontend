@@ -133,6 +133,14 @@ export async function fetchOrganizationPurchaseOrders(): Promise<PurchaseOrder[]
   return res.data.purchaseOrders ?? [];
 }
 
+/** What the caller may do on the Purchase Orders page as a whole. */
+export type PurchaseOrderPermissions = { canCreate: boolean; canDelete: boolean };
+
+export async function fetchPurchaseOrderPermissions(): Promise<PurchaseOrderPermissions> {
+  const res = await api.get<PurchaseOrderPermissions>("/api/workspace/purchase-orders/permissions");
+  return { canCreate: res.data.canCreate === true, canDelete: res.data.canDelete === true };
+}
+
 /** GET the full detail payload for one PO: items, PI list, shipment/insurance/customs, goods receipts, status history. */
 export async function fetchPurchaseOrderDetail(id: number): Promise<PurchaseOrder> {
   const res = await api.get<{ purchaseOrder: PurchaseOrder }>(`/api/purchase-orders/${id}/detail`);

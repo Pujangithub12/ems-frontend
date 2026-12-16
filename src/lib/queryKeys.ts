@@ -48,6 +48,7 @@ export const queryKeys = {
   purchaseOrders: (wsId: number, projectId: string | number) =>
     [...queryKeys.all(wsId), "purchaseOrders", projectId] as const,
   organizationPurchaseOrders: (wsId: number) => [...queryKeys.all(wsId), "organizationPurchaseOrders"] as const,
+  purchaseOrderPermissions: (wsId: number) => [...queryKeys.all(wsId), "purchaseOrderPermissions"] as const,
   purchaseOrderDetail: (wsId: number, id: number) =>
     [...queryKeys.all(wsId), "purchaseOrderDetail", id] as const,
   purchaseOrderCostSheet: (wsId: number, id: number) =>

@@ -16,6 +16,9 @@ const PAGE_NAME: Record<AccessPage, string> = {
   "po-tracking": "Track PO",
 };
 
+/** Pages where a super admin also decides who may create records. */
+const CREATE_PAGES: AccessPage[] = ["purchase-orders"];
+
 /** On these pages only deleting is granted here; who can edit doesn't depend on it. */
 const DELETE_ONLY: AccessPage[] = ["quotations", "requisitions", "po-tracking"];
 
@@ -34,15 +37,18 @@ const AccessManagementModal: React.FC<{
   const [info, setInfo] = useState<AccessInfo | null>(null);
   const [choices, setChoices] = useState<Record<number, Choice>>({});
   const [canDelete, setCanDelete] = useState<Record<number, boolean>>({});
+  const [canCreate, setCanCreate] = useState<Record<number, boolean>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const deleteOnly = DELETE_ONLY.includes(page);
+  const createGrant = CREATE_PAGES.includes(page);
 
   const applyInfo = (data: AccessInfo) => {
     setInfo(data);
     setChoices(Object.fromEntries(data.grants.map((g) => [g.userId, g.level] as const)));
     setCanDelete(Object.fromEntries(data.grants.map((g) => [g.userId, !!g.canDelete] as const)));
+    setCanCreate(Object.fromEntries(data.grants.map((g) => [g.userId, !!g.canCreate] as const)));
   };
 
   useEffect(() => {
@@ -68,9 +74,11 @@ const AccessManagementModal: React.FC<{
     const before = new Map(info.grants.map((g) => [g.userId, g] as const));
     return info.members.some(
       (m) =>
-        (choices[m.id] ?? "view") !== (before.get(m.id)?.level ?? "view") || !!canDelete[m.id] !== !!before.get(m.id)?.canDelete,
+        (choices[m.id] ?? "view") !== (before.get(m.id)?.level ?? "view") ||
+        !!canDelete[m.id] !== !!before.get(m.id)?.canDelete ||
+        !!canCreate[m.id] !== !!before.get(m.id)?.canCreate,
     );
-  }, [info, choices, canDelete]);
+  }, [info, choices, canDelete, canCreate]);
 
   const handleSave = async () => {
     if (!info) return;
@@ -78,10 +86,11 @@ const AccessManagementModal: React.FC<{
     setError(null);
     try {
       const grants = info.members.flatMap((m) => {
-        // Viewing is the default for everyone, so only edit / delete permissions are sent. Finance always edits.
+        // Viewing is the default for everyone, so only edit / delete / create permissions are sent. Finance always edits.
         const level: AccessLevel = !deleteOnly && m.role !== "finance" && choices[m.id] === "edit" ? "edit" : "view";
         const del = !!canDelete[m.id];
-        return level === "edit" || del ? [{ userId: m.id, level, canDelete: del }] : [];
+        const create = createGrant && !!canCreate[m.id];
+        return level === "edit" || del || create ? [{ userId: m.id, level, canDelete: del, ...(createGrant ? { canCreate: create } : {}) }] : [];
       });
       await saveAccess(page, grants);
       // Lists and detail views are filtered by access, so make them refetch.
@@ -100,7 +109,7 @@ const AccessManagementModal: React.FC<{
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/50 backdrop-blur-sm" onClick={onClose}>
-      <div className="w-full max-w-lg overflow-hidden bg-white border shadow-2xl rounded-xl border-slate-200" onClick={(e) => e.stopPropagation()}>
+      <div className={`w-full ${createGrant ? "max-w-xl" : "max-w-lg"} overflow-hidden bg-white border shadow-2xl rounded-xl border-slate-200`} onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between p-4 border-b border-slate-100">
           <div className="flex items-center gap-2">
             <ShieldCheck size={16} className="text-blue-900" />
@@ -131,6 +140,11 @@ const AccessManagementModal: React.FC<{
                     Admins can view all {pageName.toLowerCase()}, but can only edit the ones they created. Give edit permission to the admins who should be able to change <strong>any</strong> of them. Finance and super admins can always edit everything.{" "}
                   </>
                 )}
+                {createGrant && (
+                  <>
+                    Only super admins can <strong>create</strong> {pageName.toLowerCase()}, unless you tick &quot;Can create&quot; for someone here.{" "}
+                  </>
+                )}
                 Only super admins can <strong>delete</strong> {pageName.toLowerCase()}, unless you tick &quot;Can delete&quot; for someone here.
               </p>
               {info.members.length === 0 ? (
@@ -146,6 +160,20 @@ const AccessManagementModal: React.FC<{
                         </p>
                       </div>
                       <div className="flex items-center flex-shrink-0 gap-3">
+                      {createGrant && (
+                        <label className="flex items-center gap-1.5 text-[12px] text-slate-700 cursor-pointer whitespace-nowrap">
+                          <input
+                            type="checkbox"
+                            checked={!!canCreate[m.id]}
+                            onChange={(e) => {
+                              setCanCreate((prev) => ({ ...prev, [m.id]: e.target.checked }));
+                            }}
+                            disabled={saving}
+                            className="w-3.5 h-3.5 accent-blue-700"
+                          />
+                          Can create
+                        </label>
+                      )}
                       <label className="flex items-center gap-1.5 text-[12px] text-slate-700 cursor-pointer whitespace-nowrap">
                         <input
                           type="checkbox"

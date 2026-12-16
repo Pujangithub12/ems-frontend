@@ -7,7 +7,11 @@ import { getErrorMessage } from "../../../../lib/errors";
 import VendorField from "../../../inventory/components/VendorField";
 import VendorFormModal from "../../../inventory/components/VendorFormModal";
 import { useOrganizationVendorsQuery } from "../../../inventory/hooks/useInventory";
-import { usePurchaseOrdersQuery, useCreatePurchaseOrderMutation } from "../../../procurement/hooks/usePurchaseOrder";
+import {
+  usePurchaseOrdersQuery,
+  useCreatePurchaseOrderMutation,
+  usePurchaseOrderPermissionsQuery,
+} from "../../../procurement/hooks/usePurchaseOrder";
 
 interface ProjectProcurementTabProps {
   project: Project;
@@ -34,6 +38,7 @@ const ProjectProcurementTab: React.FC<ProjectProcurementTabProps> = ({ project }
   const { organizationId } = useParams<{ organizationId: string }>();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const canCreate = usePurchaseOrderPermissionsQuery().data?.canCreate === true;
   const isAdmin = user?.role === "admin" || user?.role === "super_admin";
 
   const ordersQuery = usePurchaseOrdersQuery(projectId);
@@ -140,12 +145,14 @@ const ProjectProcurementTab: React.FC<ProjectProcurementTabProps> = ({ project }
           >
             <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} />
           </button>
-          <button
-            onClick={openCreateForm}
-            className="flex items-center gap-2 px-3 py-2 bg-blue-900 text-white rounded-lg text-[12px] font-medium hover:bg-blue-800 transition-colors"
-          >
-            <Plus size={14} /> New Purchase Order
-          </button>
+          {canCreate && (
+            <button
+              onClick={openCreateForm}
+              className="flex items-center gap-2 px-3 py-2 bg-blue-900 text-white rounded-lg text-[12px] font-medium hover:bg-blue-800 transition-colors"
+            >
+              <Plus size={14} /> New Purchase Order
+            </button>
+          )}
         </div>
       </div>
 

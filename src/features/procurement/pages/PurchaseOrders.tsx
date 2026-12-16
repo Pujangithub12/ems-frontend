@@ -7,6 +7,7 @@ import {
   AlertCircle,
   ChevronDown,
   Download,
+  Eye,
   Plus,
   Pencil,
   ShieldCheck,
@@ -19,6 +20,7 @@ import ConfirmationModal from "../../../components/ConfirmationModal";
 import { PurchaseOrder, PurchaseOrderStatus, PurchaseType } from "../../../types";
 import {
   useOrganizationPurchaseOrdersQuery,
+  usePurchaseOrderPermissionsQuery,
   useCreatePurchaseOrderMutation,
   useDeletePurchaseOrderMutation,
 } from "../hooks/usePurchaseOrder";
@@ -30,6 +32,12 @@ import AccessManagementModal from "../components/AccessManagementModal";
 import PurchaseOrderExportModal from "../components/PurchaseOrderExportModal";
 import { formatPoMoney, purchaseOrderTotals } from "../utils/poLineItems";
 import { PurchaseOrderDetailModal } from "./PurchaseOrderDetail";
+import PdfPreviewModal from "../components/PdfPreviewModal";
+import { preloadPdfFonts } from "../pdf/pdfFonts";
+
+const generatePoPdf = (id: number) => import("../pdf/generatePdf").then((m) => m.generatePurchaseOrderPdf(id));
+// Warm the PDF fonts so "Preview" in the table opens quickly.
+preloadPdfFonts();
 
 const STATUS_STYLES: Record<PurchaseOrderStatus, { bg: string; fg: string; label: string }> = {
   created: { bg: "#f1f5f9", fg: "#475569", label: "Created" },
@@ -232,6 +240,7 @@ const PurchaseOrdersPage: React.FC = () => {
   const { user } = useAuth();
 
   const ordersQuery = useOrganizationPurchaseOrdersQuery();
+  const canCreate = usePurchaseOrderPermissionsQuery().data?.canCreate === true;
   const orders = ordersQuery.data ?? [];
   const { data: projects = [] } = useProjects();
 
@@ -247,6 +256,7 @@ const PurchaseOrdersPage: React.FC = () => {
   const [showExport, setShowExport] = useState(false);
   const deleteMutation = useDeletePurchaseOrderMutation();
   const [deleting, setDeleting] = useState<PurchaseOrder | null>(null);
+  const [previewing, setPreviewing] = useState<PurchaseOrder | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const confirmDelete = async () => {
@@ -386,12 +396,14 @@ const PurchaseOrdersPage: React.FC = () => {
                   <ShieldCheck size={14} /> Access
                 </button>
               )}
-                <button
-                  onClick={() => setShowCreateModal(true)}
-                  className="flex items-center gap-1.5 px-3 py-2 text-[12px] font-medium text-white bg-blue-900 rounded-lg shadow-sm hover:bg-blue-800 transition-colors"
-                >
-                  <Plus size={14} /> New Purchase Order
-                </button>
+                {canCreate && (
+                  <button
+                    onClick={() => setShowCreateModal(true)}
+                    className="flex items-center gap-1.5 px-3 py-2 text-[12px] font-medium text-white bg-blue-900 rounded-lg shadow-sm hover:bg-blue-800 transition-colors"
+                  >
+                    <Plus size={14} /> New Purchase Order
+                  </button>
+                )}
               </div>
             </div>
 
@@ -411,7 +423,9 @@ const PurchaseOrdersPage: React.FC = () => {
                   <p className="text-slate-500 text-[12px] max-w-xs mx-auto">
                     {search || statusFilter || typeFilter
                       ? "Try adjusting your filters."
-                      : 'Click "New Purchase Order" to create your first one.'}
+                      : canCreate
+                        ? 'Click "New Purchase Order" to create your first one.'
+                        : "Purchase orders will show up here once they are created."}
                   </p>
                 </div>
               ) : (
@@ -451,7 +465,17 @@ const PurchaseOrdersPage: React.FC = () => {
                           <td className="px-3 py-3 text-right text-slate-700 whitespace-nowrap">{formatPoMoney(totals.vat, o.currency)}</td>
                           <td className="px-3 py-3 font-semibold text-right text-slate-900 whitespace-nowrap">{formatPoMoney(totals.grandTotal, o.currency)}</td>
                           <td className="px-3 py-3 text-right whitespace-nowrap">
-                            {Number(o.createdBy?.id) === Number(user?.id) && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPreviewing(o);
+                              }}
+                              title="Preview PDF"
+                              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded text-slate-500 hover:bg-slate-100 hover:text-blue-900 transition-colors"
+                            >
+                              <Eye size={12} /> Preview
+                            </button>
+                            {(o.myAccess === "edit" || Number(o.createdBy?.id) === Number(user?.id)) && (
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -487,6 +511,14 @@ const PurchaseOrdersPage: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {previewing && (
+        <PdfPreviewModal
+          generate={() => generatePoPdf(previewing.id)}
+          fileName={`${(previewing.poNumber || `PO-${previewing.id}`).replace(/\//g, "-")}.pdf`}
+          onClose={() => setPreviewing(null)}
+        />
       )}
 
       {showCreateModal && (

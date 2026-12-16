@@ -3,7 +3,7 @@ import api from "../../../api/axios";
 export type AccessPage = "purchase-orders" | "proforma-invoices" | "quotations" | "requisitions" | "po-tracking";
 export type AccessLevel = "view" | "edit";
 
-export type AccessGrant = { userId: number; level: AccessLevel; canDelete?: boolean };
+export type AccessGrant = { userId: number; level: AccessLevel; canDelete?: boolean; canCreate?: boolean };
 
 export type AccessMember = { id: number; fullName: string; email: string; role: string };
 

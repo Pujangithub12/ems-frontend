@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "../../../lib/queryKeys";
 import { useOrganizationId } from "../../../hooks/useOrganizationId";
 import {
+  fetchPurchaseOrderPermissions,
   fetchPurchaseOrders,
   fetchOrganizationPurchaseOrders,
   fetchPurchaseOrderDetail,
@@ -34,6 +35,16 @@ export function useOrganizationPurchaseOrdersQuery() {
   return useQuery({
     queryKey: queryKeys.organizationPurchaseOrders(wsId),
     queryFn: () => fetchOrganizationPurchaseOrders(),
+    enabled: Number.isFinite(wsId),
+  });
+}
+
+/** Whether the caller may create / delete purchase orders (a super admin grants this per person). */
+export function usePurchaseOrderPermissionsQuery() {
+  const wsId = useOrganizationId();
+  return useQuery({
+    queryKey: queryKeys.purchaseOrderPermissions(wsId),
+    queryFn: () => fetchPurchaseOrderPermissions(),
     enabled: Number.isFinite(wsId),
   });
 }
