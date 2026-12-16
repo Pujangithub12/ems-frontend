@@ -773,7 +773,7 @@ const TrackPO: React.FC = () => {
               </div>
             </div>
             <div className="flex items-center gap-2">
-              {user?.role === "super_admin" && (
+              {(user?.role === "super_admin" || user?.role === "finance") && (
                 <button
                   onClick={() => setAccessOpen(true)}
                   className={toolBtn}

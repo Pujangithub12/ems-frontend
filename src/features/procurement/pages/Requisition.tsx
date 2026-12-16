@@ -174,7 +174,7 @@ const Requisition: React.FC = () => {
                 >
                   <Download size={14} /> Export
                 </button>
-                {user?.role === "super_admin" && (
+                {(user?.role === "super_admin" || user?.role === "finance") && (
                   <button
                     onClick={() => setAccessOpen(true)}
                     className="flex items-center gap-1.5 px-3 py-2 text-[12px] font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors"

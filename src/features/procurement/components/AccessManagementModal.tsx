@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, ShieldCheck, X } from "lucide-react";
 import { getErrorMessage } from "../../../lib/errors";
+import { useAuth } from "../../../context/AuthProvider";
 import { AccessInfo, AccessLevel, AccessPage, fetchAccess, saveAccess } from "../api/procurementAccess.api";
 
 type Choice = AccessLevel;
@@ -23,7 +24,7 @@ const CREATE_PAGES: AccessPage[] = ["purchase-orders"];
 const DELETE_ONLY: AccessPage[] = ["quotations", "requisitions", "po-tracking"];
 
 /**
- * "Access management" for a whole page. On Quotations and Requisitions it only controls who can delete. On
+ * "Access management" for a whole page — opened by super admins and finance members (finance can't change its own row). On Quotations and Requisitions it only controls who can delete. On
  * Purchase Orders and Proforma Invoices: Every admin and finance
  * member can VIEW all records on the page, and finance can always edit them; this is where a super admin
  * gives selected admins permission to EDIT any record (an admin can always edit the ones they created), and gives
@@ -34,6 +35,9 @@ const AccessManagementModal: React.FC<{
   onClose: () => void;
 }> = ({ page, onClose }) => {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  // A finance member manages everyone else's access, but not their own.
+  const lockedId = user?.role === "finance" ? Number(user.id) : null;
   const [info, setInfo] = useState<AccessInfo | null>(null);
   const [choices, setChoices] = useState<Record<number, Choice>>({});
   const [canDelete, setCanDelete] = useState<Record<number, boolean>>({});
@@ -89,7 +93,7 @@ const AccessManagementModal: React.FC<{
         // Viewing is the default for everyone, so only edit / delete / create permissions are sent. Finance always edits.
         const level: AccessLevel = !deleteOnly && m.role !== "finance" && choices[m.id] === "edit" ? "edit" : "view";
         const del = !!canDelete[m.id];
-        const create = createGrant && !!canCreate[m.id];
+        const create = createGrant && m.role !== "finance" && !!canCreate[m.id];
         return level === "edit" || del || create ? [{ userId: m.id, level, canDelete: del, ...(createGrant ? { canCreate: create } : {}) }] : [];
       });
       await saveAccess(page, grants);
@@ -131,7 +135,7 @@ const AccessManagementModal: React.FC<{
               <Loader2 className="w-5 h-5 text-blue-900 animate-spin" />
             </div>
           ) : info && !info.canManage ? (
-            <p className="py-6 text-[12px] text-center text-slate-500">Only a super admin can manage access to the {pageName} page.</p>
+            <p className="py-6 text-[12px] text-center text-slate-500">Only a super admin or finance member can manage access to the {pageName} page.</p>
           ) : info ? (
             <>
               <p className="mb-3 text-[12px] text-slate-500">
@@ -142,10 +146,11 @@ const AccessManagementModal: React.FC<{
                 )}
                 {createGrant && (
                   <>
-                    Only super admins can <strong>create</strong> {pageName.toLowerCase()}, unless you tick &quot;Can create&quot; for someone here.{" "}
+                    Finance and super admins can always <strong>create</strong> {pageName.toLowerCase()}; admins can once you tick &quot;Can create&quot; for them.{" "}
                   </>
                 )}
                 Only super admins can <strong>delete</strong> {pageName.toLowerCase()}, unless you tick &quot;Can delete&quot; for someone here.
+                {lockedId != null && " You can't change your own access."}
               </p>
               {info.members.length === 0 ? (
                 <p className="py-6 text-[12px] text-center text-slate-400">There are no admins or finance members in this organization.</p>
@@ -154,13 +159,18 @@ const AccessManagementModal: React.FC<{
                   {info.members.map((m) => (
                     <div key={m.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
                       <div className="min-w-0">
-                        <p className="text-[13px] font-medium text-slate-800 truncate">{m.fullName}</p>
+                        <p className="text-[13px] font-medium text-slate-800 truncate">
+                          {m.fullName}
+                          {m.id === lockedId && <span className="ml-1 text-[11px] font-normal text-slate-400">(you)</span>}
+                        </p>
                         <p className="text-[11px] text-slate-400 truncate">
                           {m.email} · <span className="capitalize">{m.role}</span>
                         </p>
                       </div>
                       <div className="flex items-center flex-shrink-0 gap-3">
-                      {createGrant && (
+                      {createGrant && m.role === "finance" ? (
+                        <span className="text-[12px] text-slate-400 whitespace-nowrap" title="Finance can always create">Can create</span>
+                      ) : createGrant && (
                         <label className="flex items-center gap-1.5 text-[12px] text-slate-700 cursor-pointer whitespace-nowrap">
                           <input
                             type="checkbox"
@@ -168,7 +178,7 @@ const AccessManagementModal: React.FC<{
                             onChange={(e) => {
                               setCanCreate((prev) => ({ ...prev, [m.id]: e.target.checked }));
                             }}
-                            disabled={saving}
+                            disabled={saving || m.id === lockedId}
                             className="w-3.5 h-3.5 accent-blue-700"
                           />
                           Can create
@@ -181,7 +191,7 @@ const AccessManagementModal: React.FC<{
                           onChange={(e) => {
                             setCanDelete((prev) => ({ ...prev, [m.id]: e.target.checked }));
                           }}
-                          disabled={saving}
+                          disabled={saving || m.id === lockedId}
                           className="w-3.5 h-3.5 accent-red-600"
                         />
                         Can delete
@@ -194,7 +204,7 @@ const AccessManagementModal: React.FC<{
                         onChange={(e) => {
                           setChoices((prev) => ({ ...prev, [m.id]: e.target.value as Choice }));
                         }}
-                        disabled={saving}
+                        disabled={saving || m.id === lockedId}
                         className="px-2 py-1.5 text-[12px] bg-white border rounded-lg border-slate-200 text-slate-700 outline-none focus:ring-2 focus:ring-blue-500"
                       >
                         {(Object.keys(CHOICE_LABEL) as Choice[]).map((c) => (

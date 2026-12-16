@@ -23,6 +23,7 @@ import {
   Globe2,
 } from "lucide-react";
 import { getErrorMessage } from "../../../lib/errors";
+import ConfirmationModal from "../../../components/ConfirmationModal";
 import { useUsers, useUpdateUser, useUpdateUserRoleEverywhere } from "../../users/hooks/useUsers";
 import { usePermissions, useUpdatePermissions } from "../hooks/usePermissions";
 import {
@@ -93,7 +94,8 @@ const RolesPermissionsTab: React.FC = () => {
   const [roleSavingId, setRoleSavingId] = useState<number | null>(null);
   const [roleChangeError, setRoleChangeError] = useState<string | null>(null);
   const [roleChangeNotice, setRoleChangeNotice] = useState<string | null>(null);
-  const [applyEverywhere, setApplyEverywhere] = useState<Record<number, boolean>>({});
+  // Member whose current role is about to be copied to every workspace they're part of (confirm first).
+  const [everywhereTarget, setEverywhereTarget] = useState<{ id: number; name: string; role: string } | null>(null);
   const [memberSearch, setMemberSearch] = useState("");
   const [permissionSearch, setPermissionSearch] = useState("");
 
@@ -179,19 +181,29 @@ const RolesPermissionsTab: React.FC = () => {
     setRoleChangeError(null);
     setRoleChangeNotice(null);
     try {
-      if (applyEverywhere[memberId]) {
-        const result = await updateUserRoleEverywhereMutation.mutateAsync({
-          id: memberId,
-          role,
-        });
-        setRoleChangeNotice(result.message);
-      } else {
-        await updateUserMutation.mutateAsync({ id: memberId, payload: { role } });
-      }
+      await updateUserMutation.mutateAsync({ id: memberId, payload: { role } });
     } catch (err) {
       setRoleChangeError(getErrorMessage(err, "Unable to update role."));
     } finally {
       setRoleSavingId(null);
+    }
+  };
+
+  /** Gives the member the same role in every workspace they share with the caller. */
+  const applyRoleEverywhere = async () => {
+    if (!everywhereTarget) return;
+    const { id, role } = everywhereTarget;
+    setRoleSavingId(id);
+    setRoleChangeError(null);
+    setRoleChangeNotice(null);
+    try {
+      const result = await updateUserRoleEverywhereMutation.mutateAsync({ id, role });
+      setRoleChangeNotice(result.message);
+    } catch (err) {
+      setRoleChangeError(getErrorMessage(err, "Unable to update the role in every workspace."));
+    } finally {
+      setRoleSavingId(null);
+      setEverywhereTarget(null);
     }
   };
 
@@ -529,24 +541,16 @@ const RolesPermissionsTab: React.FC = () => {
                                 <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-400" />
                               )}
                             </div>
-                            <label
-                              className="flex items-center gap-1.5 text-[11px] text-slate-400 cursor-pointer select-none"
-                              title="When you change this member's role, apply it in every organization you both belong to — not just this one."
+                            <button
+                              type="button"
+                              onClick={() => setEverywhereTarget({ id: m.id, name: m.fullName, role: m.role })}
+                              disabled={roleSavingId === m.id}
+                              className="inline-flex items-center gap-1.5 self-start px-2 py-1 text-[11px] font-medium text-blue-900 border border-slate-200 rounded hover:bg-slate-50 disabled:opacity-50 transition-colors"
+                              title="Give this member the role above in every workspace they're part of"
                             >
-                              <input
-                                type="checkbox"
-                                checked={!!applyEverywhere[m.id]}
-                                onChange={(e) =>
-                                  setApplyEverywhere((prev) => ({
-                                    ...prev,
-                                    [m.id]: e.target.checked,
-                                  }))
-                                }
-                                className="w-3 h-3 accent-blue-900"
-                              />
                               <Globe2 className="w-3 h-3" />
-                              Apply to all organizations
-                            </label>
+                              Apply to all workspaces
+                            </button>
                           </div>
                         ) : (
                           <span
@@ -568,6 +572,19 @@ const RolesPermissionsTab: React.FC = () => {
           </div>
         )}
       </div>
+      <ConfirmationModal
+        isOpen={everywhereTarget != null}
+        onClose={() => setEverywhereTarget(null)}
+        onConfirm={applyRoleEverywhere}
+        isLoading={updateUserRoleEverywhereMutation.isPending}
+        title="Apply role to all workspaces"
+        confirmText="Apply everywhere"
+        message={
+          everywhereTarget
+            ? `Make ${everywhereTarget.name} "${roleOptionsFor("super_admin").find((o) => o.value === everywhereTarget.role)?.label ?? everywhereTarget.role}" in every workspace they're part of? Workspaces where you aren't an admin are skipped.`
+            : ""
+        }
+      />
     </div>
   );
 };

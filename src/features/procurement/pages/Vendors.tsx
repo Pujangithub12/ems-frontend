@@ -42,7 +42,9 @@ const KpiCard: React.FC<{ label: string; value: string; icon: React.ReactNode; i
  */
 const VendorsPage: React.FC = () => {
   const { user } = useAuth();
-  const isAdmin = user?.role === "admin" || user?.role === "super_admin";
+  // Finance adds and edits here too; deleting stays with admins and super admins.
+  const isAdmin = user?.role === "admin" || user?.role === "super_admin" || user?.role === "finance";
+  const canDeleteRow = user?.role === "admin" || user?.role === "super_admin";
 
   const vendorsQuery = useOrganizationVendorsQuery();
   const vendors = vendorsQuery.data ?? [];
@@ -285,16 +287,18 @@ const VendorsPage: React.FC = () => {
                               >
                                 <Pencil size={13} />
                               </button>
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setDeleteTarget(v);
-                                }}
-                                title="Delete"
-                                className="p-1.5 rounded text-slate-400 hover:bg-red-50 hover:text-red-600"
-                              >
-                                <Trash2 size={13} />
-                              </button>
+                              {canDeleteRow && (
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setDeleteTarget(v);
+                                  }}
+                                  title="Delete"
+                                  className="p-1.5 rounded text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              )}
                             </div>
                           </td>
                         )}

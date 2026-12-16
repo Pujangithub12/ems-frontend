@@ -108,7 +108,8 @@ const DEFAULT_VALIDITY_PERIOD = "15 Days";
  */
 const QuotationsPage: React.FC = () => {
   const { user } = useAuth();
-  const isAdmin = user?.role === "admin" || user?.role === "super_admin";
+  // Finance creates and edits everything on the Procurement pages (deleting is granted separately).
+  const isAdmin = user?.role === "admin" || user?.role === "super_admin" || user?.role === "finance";
 
   const quoteQuery = useAllQuotationsQuery();
   const createMutation = useCreateQuotationMutation();
@@ -448,7 +449,7 @@ const QuotationsPage: React.FC = () => {
               >
                 <RefreshCw size={14} className={refreshing ? "animate-spin" : ""} />
               </button>
-              {user?.role === "super_admin" && (
+              {(user?.role === "super_admin" || user?.role === "finance") && (
                 <button
                   onClick={() => setAccessOpen(true)}
                   className="flex items-center gap-1.5 px-3 py-2 text-[12px] font-medium text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors"

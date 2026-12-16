@@ -117,7 +117,8 @@ function HeaderSelect<T extends string>({
  */
 export const PurchaseOrderDetailView: React.FC<{ poId: number; onBack: () => void }> = ({ poId, onBack }) => {
   const { user } = useAuth();
-  const isAdmin = user?.role === "admin" || user?.role === "super_admin";
+  // Finance creates and edits everything on the Procurement pages (deleting is granted separately).
+  const isAdmin = user?.role === "admin" || user?.role === "super_admin" || user?.role === "finance";
   // Finance can edit a PO while reviewing it for approval (see PurchaseOrderController.updatePurchaseOrder's
   // inline bypass) without holding the broader "projects.procurement" permission admins get.
   const [headerError, setHeaderError] = useState<string | null>(null);
