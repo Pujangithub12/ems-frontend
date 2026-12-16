@@ -1186,11 +1186,11 @@ body.gp-row-dragging * {
 .gpx .gp-colmenu-row:hover {
   background: #f3f6fa;
 }
-.gpx .gp-colmenu-row.fixed {
+.gpx .gp-colmenu-row.locked {
   cursor: default;
   color: var(--ink-2);
 }
-.gpx .gp-colmenu-row.fixed:hover {
+.gpx .gp-colmenu-row.locked:hover {
   background: none;
 }
 .gpx .gp-colmenu-all {

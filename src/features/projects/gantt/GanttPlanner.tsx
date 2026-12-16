@@ -847,6 +847,59 @@ export default function GanttPlanner({ tasks, keep, onSave, onCreate, onDelete, 
     }
   };
 
+  // ---------------------------------------------------------------- auto-scroll while dragging
+  /**
+   * While a drag is in progress, keeps scrolling the chart whenever the pointer is held near (or past) an edge of
+   * the visible timeline, faster the closer it gets. `onScrolled` runs after each scroll step so the drag can
+   * re-measure. Returns a function that stops it.
+   */
+  const startAutoScroll = (axes: { x?: boolean; y?: boolean }, onScrolled: () => void) => {
+    let cx = -1;
+    let cy = -1;
+    let raf = 0;
+    const ZONE = 56;
+    const MAX = 24;
+    const speed = (dist: number) => Math.ceil(Math.min(1, (ZONE - dist) / ZONE) * MAX);
+    const track = (ev: PointerEvent) => {
+      cx = ev.clientX;
+      cy = ev.clientY;
+    };
+    const step = () => {
+      const sc = scrollRef.current;
+      if (sc && cx >= 0) {
+        const box = sc.getBoundingClientRect();
+        const left = box.left + gridTotal; // the task grid is pinned on the left; the timeline starts after it
+        const top = box.top + HEAD; // the header is pinned at the top
+        const right = box.left + sc.clientWidth;
+        const bottom = box.top + sc.clientHeight; // excludes the horizontal scrollbar
+        let dx = 0;
+        let dy = 0;
+        if (axes.x) {
+          if (cx > right - ZONE) dx = speed(right - cx);
+          else if (cx < left + ZONE && cx > box.left - ZONE) dx = -speed(cx - left);
+        }
+        if (axes.y) {
+          if (cy > bottom - ZONE) dy = speed(bottom - cy);
+          else if (cy < top + ZONE) dy = -speed(cy - top);
+        }
+        if (dx || dy) {
+          const bl = sc.scrollLeft;
+          const bt = sc.scrollTop;
+          sc.scrollLeft += dx;
+          sc.scrollTop += dy;
+          if (sc.scrollLeft !== bl || sc.scrollTop !== bt) onScrolled();
+        }
+      }
+      raf = requestAnimationFrame(step);
+    };
+    window.addEventListener("pointermove", track);
+    raf = requestAnimationFrame(step);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("pointermove", track);
+    };
+  };
+
   // ---------------------------------------------------------------- bar dragging
   const startDrag = (e: React.PointerEvent, t: PTask, mode: DragMode) => {
     if (e.button !== 0) return;
@@ -860,10 +913,14 @@ export default function GanttPlanner({ tasks, keep, onSave, onCreate, onDelete, 
     const bar = (e.currentTarget as HTMLElement).closest(".gp-bar, .gp-milestone") as HTMLElement | null;
     const rect = bar?.getBoundingClientRect();
     const startX = e.clientX;
+    const startScroll = scrollRef.current?.scrollLeft ?? 0;
     let moved = false;
     let last: Patch | null = null;
+    let lastEv: PointerEvent | null = null;
     const onMove = (ev: PointerEvent) => {
-      const dx = ev.clientX - startX;
+      lastEv = ev;
+      // include how far the chart has auto-scrolled since the drag began
+      const dx = ev.clientX - startX + ((scrollRef.current?.scrollLeft ?? 0) - startScroll);
       if (!moved && Math.abs(dx) < 4) return;
       moved = true;
       const days = Math.round(dx / px);
@@ -876,13 +933,15 @@ export default function GanttPlanner({ tasks, keep, onSave, onCreate, onDelete, 
         const en = addDays(t.endDate, days);
         patch = { endDate: en < t.startDate ? t.startDate : en };
       } else {
-        const pct = rect ? ((ev.clientX - rect.left) / rect.width) * 100 : t.progress;
+        const pct = rect ? ((ev.clientX - rect.left + ((scrollRef.current?.scrollLeft ?? 0) - startScroll)) / rect.width) * 100 : t.progress;
         patch = { progress: Math.min(Math.max(Math.round(pct), 0), 100) };
       }
       last = patch;
       setDraft({ id: t.id, patch });
     };
+    const stopScroll = startAutoScroll({ x: true }, () => lastEv && onMove(lastEv));
     const onUp = () => {
+      stopScroll();
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       document.body.classList.remove("gp-dragging");
@@ -910,12 +969,17 @@ export default function GanttPlanner({ tasks, keep, onSave, onCreate, onDelete, 
     const x1 = isMilestone(t) ? x(t.startDate) + px / 2 : x(addDays(t.endDate, 1));
     const y1 = r * ROW + ROW / 2;
     setLink({ from: t.id, x1, y1, x2: x1, y2: y1 });
+    let lastEv: PointerEvent | null = null;
     const onMove = (ev: PointerEvent) => {
+      lastEv = ev;
       // measured each time so the line still follows the pointer if the chart scrolls
       const box = timeRef.current!.getBoundingClientRect();
       setLink((l) => l && { ...l, x2: ev.clientX - box.left, y2: ev.clientY - box.top });
     };
+    // Far-apart tasks: hold the line near an edge and the chart scrolls toward the other task.
+    const stopScroll = startAutoScroll({ x: true, y: true }, () => lastEv && onMove(lastEv));
     const onUp = (ev: PointerEvent) => {
+      stopScroll();
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       document.body.classList.remove("gp-dragging");
@@ -992,14 +1056,17 @@ export default function GanttPlanner({ tasks, keep, onSave, onCreate, onDelete, 
     const blocked = new Set([t.id, ...descendants(merged, t.id).map((d) => d.id)]);
     let started = false;
     let target: DropTarget | null = null;
+    let lastEv: PointerEvent | null = null;
+    let stopScroll: (() => void) | null = null;
     const onMove = (ev: PointerEvent) => {
+      lastEv = ev;
       if (!started && Math.abs(ev.clientY - sy) < 5) return;
-      if (!started) document.body.classList.add("gp-dragging", "gp-row-dragging");
+      if (!started) {
+        document.body.classList.add("gp-dragging", "gp-row-dragging");
+        // keep scrolling while the row is held near the top or bottom edge
+        stopScroll = startAutoScroll({ y: true }, () => lastEv && onMove(lastEv));
+      }
       started = true;
-      const sc = scrollRef.current!;
-      const box = sc.getBoundingClientRect();
-      if (ev.clientY < box.top + HEAD + 24) sc.scrollTop -= 12; // scroll while dragging near the edges
-      else if (ev.clientY > box.bottom - 24) sc.scrollTop += 12;
       const g = gridRef.current!.getBoundingClientRect();
       const y = ev.clientY - g.top;
       const idx = Math.floor(y / ROW);
@@ -1014,6 +1081,7 @@ export default function GanttPlanner({ tasks, keep, onSave, onCreate, onDelete, 
       setRowDrag({ id: t.id, target });
     };
     const onUp = () => {
+      stopScroll?.();
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       document.body.classList.remove("gp-dragging", "gp-row-dragging");
@@ -1848,7 +1916,7 @@ function ColumnMenu({
       </button>
       {open && (
         <div className="gp-colmenu-pop" role="menu">
-          <div className="gp-colmenu-row fixed">
+          <div className="gp-colmenu-row locked">
             <span>Task name</span>
             <span className="muted small">always shown</span>
           </div>
