@@ -52,6 +52,28 @@ export function setActiveOrganizationId(id: number | null) {
   activeOrganizationId = id;
 }
 
+// A one-off target organization for the requests started while `fn` runs, e.g. the EMS Workspace (portal) reading or
+// changing a purchase order that belongs to another organization. The backend checks membership and uses the
+// caller's role in that organization, exactly as when working inside it. Only requests *started synchronously* inside
+// `fn` are covered (the request interceptor below is synchronous), so `fn` must call the API before its first await.
+let scopedOrganizationId: number | null = null;
+
+export function inOrganization<T>(id: number | null | undefined, fn: () => T): T {
+  if (id == null) return fn();
+  const previous = scopedOrganizationId;
+  scopedOrganizationId = id;
+  try {
+    return fn();
+  } finally {
+    scopedOrganizationId = previous;
+  }
+}
+
+/** The organization set by an enclosing inOrganization call, if any. */
+export function currentScopedOrganizationId(): number | null {
+  return scopedOrganizationId;
+}
+
 // Fired whenever the backend rejects a request with the
 // WORKSPACE_ACCESS_FORBIDDEN code (see authMiddleware / OrganizationController)
 // — e.g. an invited-user account trying to reach or create an organization other
@@ -64,12 +86,18 @@ export function setAccessForbiddenHandler(fn: (() => void) | null) {
   onAccessForbidden = fn;
 }
 
-api.interceptors.request.use((config) => {
-  if (activeOrganizationId !== null) {
-    config.headers.set("X-Workspace-Id", String(activeOrganizationId));
-  }
-  return config;
-});
+api.interceptors.request.use(
+  (config) => {
+    const organizationId = scopedOrganizationId ?? activeOrganizationId;
+    if (organizationId !== null) {
+      config.headers.set("X-Workspace-Id", String(organizationId));
+    }
+    return config;
+  },
+  undefined,
+  // Run while the request is being created, not a tick later, so inOrganization's target is still in place.
+  { synchronous: true },
+);
 
 // Response interceptor to handle 401s
 api.interceptors.response.use(

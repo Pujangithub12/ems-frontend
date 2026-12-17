@@ -14,6 +14,7 @@ import {
   Phone,
 } from "lucide-react";
 import { useAuth } from "../../../context/AuthProvider";
+import { filterByOrg, OrgBadge, OrgFilterSelect, orgOf, OrgScope, useIsPortalAll, withRowOrg, WithPickedOrganization } from "../portal/orgScope";
 import { Vendor } from "../../../types";
 import { useOrganizationVendorsQuery, useDeleteVendorMutation } from "../../inventory/hooks/useInventory";
 import { getErrorMessage } from "../../../lib/errors";
@@ -44,10 +45,16 @@ const VendorsPage: React.FC = () => {
   const { user } = useAuth();
   // Finance adds and edits here too; deleting stays with admins and super admins.
   const isAdmin = user?.role === "admin" || user?.role === "super_admin" || user?.role === "finance";
-  const canDeleteRow = user?.role === "admin" || user?.role === "super_admin";
+  // In the EMS Workspace each row follows the user's role in that row's own organization.
+  const canDeleteRow = (row: unknown) => {
+    const role = orgOf(row)?.role ?? user?.role;
+    return role === "admin" || role === "super_admin";
+  };
+  const portalAll = useIsPortalAll();
+  const [orgFilter, setOrgFilter] = useState<number | "">("");
 
   const vendorsQuery = useOrganizationVendorsQuery();
-  const vendors = vendorsQuery.data ?? [];
+  const vendors = useMemo(() => filterByOrg(vendorsQuery.data ?? [], orgFilter), [vendorsQuery.data, orgFilter]);
   const loading = vendorsQuery.isLoading;
   const error = vendorsQuery.isError
     ? getErrorMessage(vendorsQuery.error, "Failed to load vendors.")
@@ -116,7 +123,8 @@ const VendorsPage: React.FC = () => {
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      await deleteMutation.mutateAsync(deleteTarget.id);
+      const target = deleteTarget;
+      await withRowOrg(target, () => deleteMutation.mutateAsync(target.id));
       await vendorsQuery.refetch();
       setDeleteTarget(null);
     } catch (err) {
@@ -166,6 +174,7 @@ const VendorsPage: React.FC = () => {
                 className="pl-8 pr-3 py-2 w-64 text-[12px] bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-blue-400 focus:bg-white transition-colors"
               />
             </div>
+            <OrgFilterSelect value={orgFilter} onChange={setOrgFilter} />
             <div className="flex items-center gap-2">
               <button
                 onClick={refresh}
@@ -220,6 +229,7 @@ const VendorsPage: React.FC = () => {
                       <th className="px-3 py-2 font-medium text-left">Location</th>
                       <th className="px-3 py-2 font-medium text-left">Phone</th>
                       <th className="px-3 py-2 font-medium text-left">Email</th>
+                      {portalAll && <th className="px-3 py-2 font-medium text-left">Organization</th>}
                       <th className="px-3 py-2 font-medium text-left">Added</th>
                       {isAdmin && <th className="px-3 py-2 font-medium text-right">Actions</th>}
                     </tr>
@@ -273,6 +283,11 @@ const VendorsPage: React.FC = () => {
                           )}
                         </td>
                         <td className="px-3 py-2 text-slate-600">{v.email || "--"}</td>
+                        {portalAll && (
+                          <td className="px-3 py-2">
+                            <OrgBadge org={orgOf(v)} />
+                          </td>
+                        )}
                         <td className="px-3 py-2 text-slate-500">{formatDate(v.createdAt)}</td>
                         {isAdmin && (
                           <td className="px-3 py-2">
@@ -287,7 +302,7 @@ const VendorsPage: React.FC = () => {
                               >
                                 <Pencil size={13} />
                               </button>
-                              {canDeleteRow && (
+                              {canDeleteRow(v) && (
                                 <button
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -313,7 +328,14 @@ const VendorsPage: React.FC = () => {
       )}
 
       {/* Add/Edit vendor modal — shared with VendorField's "Add vendor" shortcut elsewhere in the app. */}
-      {showForm && <VendorFormModal editingVendor={editingVendor} onClose={closeForm} onSaved={handleSaved} />}
+      {showForm &&
+        (editingVendor ? (
+          <OrgScope orgId={orgOf(editingVendor)?.id}><VendorFormModal editingVendor={editingVendor} onClose={closeForm} onSaved={handleSaved} /></OrgScope>
+        ) : (
+          <WithPickedOrganization title="New vendor" onCancel={closeForm}>
+            {() => <VendorFormModal editingVendor={editingVendor} onClose={closeForm} onSaved={handleSaved} />}
+          </WithPickedOrganization>
+        ))}
 
       <ConfirmationModal
         isOpen={!!deleteTarget}

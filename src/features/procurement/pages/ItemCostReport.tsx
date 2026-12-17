@@ -5,6 +5,7 @@ import { useOrganizationId } from "../../../hooks/useOrganizationId";
 import { useItemCostReportQuery } from "../hooks/useFinance";
 import { formatCost } from "../../../lib/currency";
 import { getErrorMessage } from "../../../lib/errors";
+import { filterByOrg, OrgBadge, OrgFilterSelect, orgOf, useIsPortalAll, useRecordPath } from "../portal/orgScope";
 
 /**
  * Org-wide item cost report — flattens every PO's line items with their prorated share of that
@@ -15,10 +16,14 @@ import { getErrorMessage } from "../../../lib/errors";
  */
 const ItemCostReportPage: React.FC = () => {
   const navigate = useNavigate();
+  const recordPath = useRecordPath();
   const organizationId = useOrganizationId();
 
   const reportQuery = useItemCostReportQuery();
-  const rows = reportQuery.data ?? [];
+  // EMS Workspace: rows of every organization (each tagged with its own), optionally narrowed to one.
+  const portalAll = useIsPortalAll();
+  const [orgFilter, setOrgFilter] = useState<number | "">("");
+  const rows = useMemo(() => filterByOrg(reportQuery.data ?? [], orgFilter), [reportQuery.data, orgFilter]);
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState("");
 
@@ -72,6 +77,7 @@ const ItemCostReportPage: React.FC = () => {
                 className="pl-8 pr-3 py-2 w-64 text-[12px] bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-blue-400 focus:bg-white transition-colors"
               />
             </div>
+            <OrgFilterSelect value={orgFilter} onChange={setOrgFilter} />
             <button
               onClick={refresh}
               className="flex items-center justify-center w-8 h-8 transition-colors border rounded-lg text-slate-500 border-slate-200 hover:bg-slate-50"
@@ -100,6 +106,7 @@ const ItemCostReportPage: React.FC = () => {
                   <thead>
                     <tr className="border-b border-slate-200 text-slate-400 text-[11px] uppercase tracking-wide">
                       <th className="px-3 py-2 font-medium text-left">Item</th>
+                      {portalAll && <th className="px-3 py-2 font-medium text-left">Organization</th>}
                       <th className="px-3 py-2 font-medium text-left">PO #</th>
                       <th className="px-3 py-2 font-medium text-right">Major Cost</th>
                       <th className="px-3 py-2 font-medium text-right">Freight</th>
@@ -113,9 +120,14 @@ const ItemCostReportPage: React.FC = () => {
                     {filteredRows.map((r, i) => (
                       <tr key={`${r.poId}-${i}`} className="border-b border-slate-100 last:border-0 hover:bg-slate-50">
                         <td className="px-3 py-2 font-medium text-slate-800">{r.itemName}</td>
+                        {portalAll && (
+                          <td className="px-3 py-2">
+                            <OrgBadge org={orgOf(r)} />
+                          </td>
+                        )}
                         <td className="px-3 py-2">
                           <button
-                            onClick={() => navigate(`/${organizationId}/purchase-orders/${r.poId}`)}
+                            onClick={() => navigate(recordPath(`/purchase-orders/${r.poId}`, r))}
                             className="text-blue-900 hover:underline"
                           >
                             {r.poNumber || `#${r.poId}`}

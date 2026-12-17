@@ -12,6 +12,7 @@ import {
 } from "../hooks/useDebtors";
 import { formatCost } from "../../../lib/currency";
 import { getErrorMessage } from "../../../lib/errors";
+import { useListPath } from "../portal/orgScope";
 
 // Spreadsheet-style table, same look and behaviour as the Finance cost-breakdown table: uniform
 // cells, thin grid, borderless inputs that fill the cell, blue "active cell" outline.
@@ -56,6 +57,7 @@ const EDITABLE_FIELD_COUNT = 7; // date is not part of the arrow-key chain: purp
 const DebtorDetail: React.FC = () => {
   const { debtorId } = useParams<{ debtorId: string }>();
   const navigate = useNavigate();
+  const listPath = useListPath();
   const organizationId = useOrganizationId();
   const { user } = useAuth();
   const isAdmin = user?.role === "admin" || user?.role === "super_admin" || user?.role === "finance";
@@ -93,7 +95,7 @@ const DebtorDetail: React.FC = () => {
         <AlertCircle className="w-6 h-6 text-red-600" />
         <p className="text-[13px] text-slate-600">{getErrorMessage(detailQuery.error, "Debtor not found.")}</p>
         <button
-          onClick={() => navigate(`/${organizationId}/debtors`)}
+          onClick={() => navigate(listPath("/debtors"))}
           className="mt-2 px-3 py-1.5 text-[12px] font-medium text-blue-900 border border-slate-200 rounded-lg hover:bg-slate-50"
         >
           Back to Debtors
@@ -249,7 +251,7 @@ const DebtorDetail: React.FC = () => {
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
-              onClick={() => navigate(`/${organizationId}/debtors`)}
+              onClick={() => navigate(listPath("/debtors"))}
               className="flex items-center justify-center w-8 h-8 transition-colors border rounded-lg text-slate-500 border-slate-200 hover:bg-slate-50"
               title="Back to Debtors"
             >

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Wallet, Search, RefreshCw, Loader2, AlertCircle, History, Plus, Pencil, Trash2, ChevronDown, ChevronUp, ChevronsUpDown } from "lucide-react";
 import { useAuth } from "../../../context/AuthProvider";
+import { filterByOrg, OrgBadge, OrgFilterSelect, orgOf, OrgScope, useIsPortalAll, withRowOrg, WithPickedOrganization } from "../portal/orgScope";
 import { useOrganizationId } from "../../../hooks/useOrganizationId";
 import { FinancePurchaseOrderRow } from "../../../types";
 import { useFinanceOverviewQuery, useDeleteFinanceManualRecordMutation } from "../hooks/useFinance";
@@ -9,6 +10,7 @@ import PaymentHistoryModal from "../components/PaymentHistoryModal";
 import ManualRecordModal from "../components/ManualRecordModal";
 import { formatCost } from "../../../lib/currency";
 import { getErrorMessage } from "../../../lib/errors";
+import { useRecordPath } from "../portal/orgScope";
 
 const formatDate = (value?: string | null) =>
   value ? new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "--";
@@ -61,12 +63,16 @@ const sortValue = (r: FinancePurchaseOrderRow, key: SortKey): string | number =>
  */
 const FinancePage: React.FC = () => {
   const navigate = useNavigate();
+  const recordPath = useRecordPath();
   const organizationId = useOrganizationId();
   const { user } = useAuth();
   const isAdmin = user?.role === "admin" || user?.role === "super_admin" || user?.role === "finance";
 
   const overviewQuery = useFinanceOverviewQuery();
-  const rows = overviewQuery.data ?? [];
+  // EMS Workspace: rows of every organization (each tagged with its own), optionally narrowed to one.
+  const portalAll = useIsPortalAll();
+  const [orgFilter, setOrgFilter] = useState<number | "">("");
+  const rows = useMemo(() => filterByOrg(overviewQuery.data ?? [], orgFilter), [overviewQuery.data, orgFilter]);
   const deleteManualMutation = useDeleteFinanceManualRecordMutation();
 
   const [refreshing, setRefreshing] = useState(false);
@@ -137,7 +143,8 @@ const FinancePage: React.FC = () => {
     if (!window.confirm("Delete this record? This can't be undone.")) return;
     setDeletingManualId(row.manualRecordId);
     try {
-      await deleteManualMutation.mutateAsync(row.manualRecordId);
+      const id = row.manualRecordId;
+      await withRowOrg(row, () => deleteManualMutation.mutateAsync(id));
     } finally {
       setDeletingManualId(null);
     }
@@ -177,6 +184,7 @@ const FinancePage: React.FC = () => {
                   className="pl-8 pr-3 py-2 w-64 text-[12px] bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-blue-400 focus:bg-white transition-colors"
                 />
               </div>
+              <OrgFilterSelect value={orgFilter} onChange={setOrgFilter} />
             </div>
             <div className="flex items-center gap-2">
               {isAdmin && (
@@ -216,6 +224,7 @@ const FinancePage: React.FC = () => {
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-[#f3f6fb]">
+                      {portalAll && <th className="px-2.5 py-3 text-[11.5px] font-semibold text-slate-700 border border-slate-200 whitespace-nowrap">Organization</th>}
                       {COLUMNS.map((c) => {
                         const active = c.sortable && sort.key === c.key;
                         return (
@@ -247,13 +256,18 @@ const FinancePage: React.FC = () => {
                       return (
                       <tr
                         key={rowKey(r)}
-                        onClick={() => navigate(`/${organizationId}/finance/records/${r.source}/${r.source === "po" ? r.poId : r.manualRecordId}`)}
+                        onClick={() => navigate(recordPath(`/finance/records/${r.source}/${r.source === "po" ? r.poId : r.manualRecordId}`, r))}
                         className="bg-white hover:bg-blue-50/60 cursor-pointer"
                       >
+                        {portalAll && (
+                          <td className={cell}>
+                            <OrgBadge org={orgOf(r)} />
+                          </td>
+                        )}
                         <td className={cell} onClick={(e) => r.vendor && e.stopPropagation()}>
                           {r.vendor ? (
                             <button
-                              onClick={() => navigate(`/${organizationId}/finance/vendors/${r.vendor!.id}`)}
+                              onClick={() => navigate(recordPath(`/finance/vendors/${r.vendor!.id}`, r))}
                               className="font-medium text-blue-900 hover:underline"
                             >
                               {r.vendor.name}
@@ -267,7 +281,7 @@ const FinancePage: React.FC = () => {
                         <td className={cell} onClick={(e) => r.source === "po" && e.stopPropagation()}>
                           {r.source === "po" ? (
                             <button
-                              onClick={() => navigate(`/${organizationId}/purchase-orders/${r.poId}`)}
+                              onClick={() => navigate(recordPath(`/purchase-orders/${r.poId}`, r))}
                               className="font-medium text-blue-900 hover:underline"
                               title={r.poNumber || `#${r.poId}`}
                             >
@@ -339,21 +353,26 @@ const FinancePage: React.FC = () => {
       )}
 
       {historyTarget && (
-        <PaymentHistoryModal
-          row={rows.find((r) => rowKey(r) === rowKey(historyTarget)) ?? historyTarget}
-          canDelete={isAdmin}
-          onClose={() => setHistoryTarget(null)}
-          onChanged={() => overviewQuery.refetch()}
-        />
+        <OrgScope orgId={orgOf(historyTarget)?.id}>
+          <PaymentHistoryModal
+            row={rows.find((r) => rowKey(r) === rowKey(historyTarget)) ?? historyTarget}
+            canDelete={isAdmin}
+            onClose={() => setHistoryTarget(null)}
+            onChanged={() => overviewQuery.refetch()}
+          />
+        </OrgScope>
       )}
 
-      {manualModalOpen && (
-        <ManualRecordModal
-          editingRow={editingManualRow}
-          onClose={() => setManualModalOpen(false)}
-          onSaved={() => setManualModalOpen(false)}
-        />
-      )}
+      {manualModalOpen &&
+        (editingManualRow ? (
+          <OrgScope orgId={orgOf(editingManualRow)?.id}>
+            <ManualRecordModal editingRow={editingManualRow} onClose={() => setManualModalOpen(false)} onSaved={() => setManualModalOpen(false)} />
+          </OrgScope>
+        ) : (
+          <WithPickedOrganization title="New finance record" onCancel={() => setManualModalOpen(false)}>
+            {() => <ManualRecordModal editingRow={null} onClose={() => setManualModalOpen(false)} onSaved={() => setManualModalOpen(false)} />}
+          </WithPickedOrganization>
+        ))}
     </div>
   );
 };

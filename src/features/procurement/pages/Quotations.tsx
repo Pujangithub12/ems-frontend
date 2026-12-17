@@ -15,6 +15,8 @@ import {
   ReceiptText,
 } from "lucide-react";
 import { useAuth } from "../../../context/AuthProvider";
+import { inOrganization } from "../../../api/axios";
+import { filterByOrg, OrgBadge, OrgFilterSelect, orgOf, PROCUREMENT_ROLES, useFormOrganization, useIsPortalAll } from "../portal/orgScope";
 import { getErrorMessage } from "../../../lib/errors";
 import { formatCost, toNumber } from "../../../lib/currency";
 import { currentNepaliFiscalYearLabel } from "../../../lib/bsDate";
@@ -26,7 +28,9 @@ import AccessManagementModal from "../components/AccessManagementModal";
 import ConfirmationModal from "../../../components/ConfirmationModal";
 import type { QuotationInput } from "../api/quotation.api";
 
-const generateQuotationPdf = (id: number) => import("../pdf/generatePdf").then((m) => m.generateQuotationPdf(id));
+/** `orgId`: the quotation's own organization when listed in the EMS Workspace. */
+const generateQuotationPdf = (id: number, orgId?: number) =>
+  import("../pdf/generatePdf").then((m) => inOrganization(orgId, () => m.generateQuotationPdf(id)));
 
 // PDFs are drawn in the browser (see ../pdf/generatePdf.ts): warm the fonts and the (lazy) pdfkit
 // chunk in the background so "Preview PDF" opens without waiting on either.
@@ -116,11 +120,16 @@ const QuotationsPage: React.FC = () => {
   const updateMutation = useUpdateQuotationMutation();
   const deleteMutation = useDeleteQuotationMutation();
 
-  const quotations = quoteQuery.data ?? [];
+  const allQuotations = quoteQuery.data ?? [];
+  // EMS Workspace: the combined list can be narrowed to one organization; the form works in one organization.
+  const portalAll = useIsPortalAll();
+  const [orgFilter, setOrgFilter] = useState<number | "">("");
+  const formOrg = useFormOrganization();
+  const quotations = useMemo(() => filterByOrg(allQuotations, orgFilter), [allQuotations, orgFilter]);
   // Newest first (as returned by the backend) — used to carry over recurring company info
   // (Reg No./PAN/signatory/terms) from the last quotation into a fresh one, so it isn't retyped
-  // every time.
-  const latestQuotation = quotations[0] ?? null;
+  // every time. In the EMS Workspace: the last one of the form's organization.
+  const latestQuotationOf = (orgId?: number) => filterByOrg(allQuotations, orgId ?? "")[0] ?? null;
 
   // "007-83/84" — matches the reference paper quotation's numbering scheme.
   const QUOTE_NUMBER_RE = /^(\d+)-(\d{2}\/\d{2})$/;
@@ -129,10 +138,10 @@ const QuotationsPage: React.FC = () => {
    * numbered for that same fiscal year, so it restarts at 001 each new one. Mirrors
    * QuotationController.nextQuotationNumber, which is what's actually used if this is left as-is
    * (or cleared) on submit. */
-  const nextQuoteNumberSuggestion = () => {
+  const nextQuoteNumberSuggestion = (orgId?: number) => {
     const fiscalYear = currentNepaliFiscalYearLabel();
     let max = 0;
-    for (const q of quotations) {
+    for (const q of filterByOrg(allQuotations, orgId ?? "")) {
       const match = q.quotationNumber?.match(QUOTE_NUMBER_RE);
       if (match && match[2] === fiscalYear) max = Math.max(max, parseInt(match[1]!, 10));
     }
@@ -215,9 +224,10 @@ const QuotationsPage: React.FC = () => {
 
   const toDateInputValue = (value?: string | null) => (value ? value.slice(0, 10) : "");
 
-  const resetForm = () => {
+  const resetForm = (orgId?: number) => {
+    const latestQuotation = latestQuotationOf(orgId);
     setEditingId(null);
-    setQuotationNumber(nextQuoteNumberSuggestion());
+    setQuotationNumber(nextQuoteNumberSuggestion(orgId));
     setQuotationDate(toDateInputValue(new Date().toISOString()));
     setTitle("");
     setCurrency("NPR");
@@ -245,7 +255,8 @@ const QuotationsPage: React.FC = () => {
   const addItemRow = () => setItems((prev) => [...prev, { ...emptyQuoteItemRow }]);
   const removeItemRow = (index: number) => setItems((prev) => prev.filter((_, i) => i !== index));
 
-  const startEdit = (q: Quotation) => {
+  const startEdit = (q: Quotation) => formOrg.begin(orgOf(q), "Edit quotation", () => fillEdit(q));
+  const fillEdit = (q: Quotation) => {
     setEditingId(q.id);
     setQuotationNumber(q.quotationNumber ?? "");
     setQuotationDate(toDateInputValue(q.quotationDate));
@@ -388,9 +399,9 @@ const QuotationsPage: React.FC = () => {
     setFormError(null);
     try {
       if (editingId) {
-        await updateMutation.mutateAsync({ id: editingId, input });
+        await formOrg.run(() => updateMutation.mutateAsync({ id: editingId, input }));
       } else {
-        await createMutation.mutateAsync(input);
+        await formOrg.run(() => createMutation.mutateAsync(input));
       }
       await quoteQuery.refetch();
       resetForm();
@@ -441,6 +452,7 @@ const QuotationsPage: React.FC = () => {
                 className="pl-8 pr-3 py-2 w-72 text-[12px] bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-blue-400 focus:bg-white transition-colors"
               />
             </div>
+            <OrgFilterSelect value={orgFilter} onChange={setOrgFilter} />
             <div className="flex items-center gap-2">
               <button
                 onClick={refresh}
@@ -460,10 +472,17 @@ const QuotationsPage: React.FC = () => {
               )}
               {isAdmin && (
                 <button
-                  onClick={() => {
-                    resetForm();
-                    setShowForm(true);
-                  }}
+                  onClick={() =>
+                    formOrg.begin(
+                      null,
+                      "New quotation",
+                      (orgId) => {
+                        resetForm(orgId);
+                        setShowForm(true);
+                      },
+                      (o) => PROCUREMENT_ROLES.includes(o.role),
+                    )
+                  }
                   className={primaryBtnCls}
                 >
                   <Plus size={14} /> New Quotation
@@ -705,6 +724,7 @@ const QuotationsPage: React.FC = () => {
                     <tr className="border-b border-slate-200 text-slate-400 text-[11px] uppercase tracking-wide">
                       <th className="w-8 px-3 py-2" />
                       <th className="px-3 py-2 font-medium text-left">Q. No.</th>
+                      {portalAll && <th className="px-3 py-2 font-medium text-left">Organization</th>}
                       <th className="px-3 py-2 font-medium text-left">Customer</th>
                       <th className="px-3 py-2 font-medium text-left">Date</th>
                       <th className="px-3 py-2 font-medium text-left">Currency</th>
@@ -723,6 +743,11 @@ const QuotationsPage: React.FC = () => {
                               <ChevronRight size={14} className={`transition-transform ${isExpanded ? "rotate-90" : ""}`} />
                             </td>
                             <td className="px-3 py-2 font-medium text-slate-800">{q.quotationNumber || `QT #${q.id}`}</td>
+                            {portalAll && (
+                              <td className="px-3 py-2">
+                                <OrgBadge org={orgOf(q)} />
+                              </td>
+                            )}
                             <td className="px-3 py-2">
                               <div className="text-slate-800">{q.customerName || "No customer"}</div>
                               {q.title && <div className="text-[11px] text-slate-400">{q.title}</div>}
@@ -760,7 +785,7 @@ const QuotationsPage: React.FC = () => {
                           {isExpanded && (
                             <tr className="border-b border-slate-100 last:border-0 bg-slate-50/60">
                               <td />
-                              <td colSpan={showActions ? 7 : 6} className="px-3 py-3">
+                              <td colSpan={(showActions ? 7 : 6) + (portalAll ? 1 : 0)} className="px-3 py-3">
                                 <div className="overflow-hidden bg-white border rounded-lg border-slate-200">
                                   <table className="w-full text-[12px]">
                                     <thead>
@@ -887,13 +912,14 @@ const QuotationsPage: React.FC = () => {
 
       {previewQuote && (
         <PdfPreviewModal
-          generate={() => generateQuotationPdf(previewQuote.id)}
+          generate={() => generateQuotationPdf(previewQuote.id, orgOf(previewQuote)?.id)}
           fileName={`${(previewQuote.quotationNumber || `QT-${previewQuote.id}`).replace(/\//g, "-")}.pdf`}
           onClose={() => setPreviewQuote(null)}
         />
       )}
 
       {accessOpen && <AccessManagementModal page="quotations" onClose={() => setAccessOpen(false)} />}
+      {formOrg.picker}
 
       <ConfirmationModal
         isOpen={!!confirmDelete}
@@ -901,7 +927,8 @@ const QuotationsPage: React.FC = () => {
         onConfirm={async () => {
           if (!confirmDelete) return;
           try {
-            await deleteMutation.mutateAsync(confirmDelete.id);
+            const target = confirmDelete;
+            await inOrganization(orgOf(target)?.id, () => deleteMutation.mutateAsync(target.id));
             await quoteQuery.refetch();
           } catch (err) {
             setDeleteError(getErrorMessage(err, "Failed to delete quotation."));

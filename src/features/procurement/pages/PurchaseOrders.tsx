@@ -32,10 +32,23 @@ import AccessManagementModal from "../components/AccessManagementModal";
 import PurchaseOrderExportModal from "../components/PurchaseOrderExportModal";
 import { formatPoMoney, purchaseOrderTotals } from "../utils/poLineItems";
 import { PurchaseOrderDetailModal } from "./PurchaseOrderDetail";
+import { inOrganization } from "../../../api/axios";
+import {
+  filterByOrg,
+  OrgBadge,
+  OrgFilterSelect,
+  orgOf,
+  OrgScope,
+  useIsPortalAll,
+  withRowOrg,
+  WithPickedOrganization,
+} from "../portal/orgScope";
 import PdfPreviewModal from "../components/PdfPreviewModal";
 import { preloadPdfFonts } from "../pdf/pdfFonts";
 
-const generatePoPdf = (id: number) => import("../pdf/generatePdf").then((m) => m.generatePurchaseOrderPdf(id));
+/** `orgId`: the PO's own organization when opened from the EMS Workspace (its letterhead and access apply). */
+const generatePoPdf = (id: number, orgId?: number) =>
+  import("../pdf/generatePdf").then((m) => inOrganization(orgId, () => m.generatePurchaseOrderPdf(id)));
 // Warm the PDF fonts so "Preview" in the table opens quickly.
 preloadPdfFonts();
 
@@ -240,7 +253,17 @@ const PurchaseOrdersPage: React.FC = () => {
   const { user } = useAuth();
 
   const ordersQuery = useOrganizationPurchaseOrdersQuery();
-  const canCreate = usePurchaseOrderPermissionsQuery().data?.canCreate === true;
+  const permissions = usePurchaseOrderPermissionsQuery().data as
+    | ({ canCreate: boolean; _byOrg?: { org: { id: number }; data: { canCreate: boolean } }[] })
+    | undefined;
+  const canCreate = permissions?.canCreate === true;
+  // EMS Workspace: the organizations where a new PO may be created.
+  const createOrgIds = useMemo(
+    () => new Set((permissions?._byOrg ?? []).filter((b) => b.data.canCreate).map((b) => b.org.id)),
+    [permissions],
+  );
+  const portalAll = useIsPortalAll();
+  const [orgFilter, setOrgFilter] = useState<number | "">("");
   const orders = ordersQuery.data ?? [];
   const { data: projects = [] } = useProjects();
 
@@ -252,6 +275,12 @@ const PurchaseOrdersPage: React.FC = () => {
   const [dateSort, setDateSort] = useState<"newest" | "oldest">("newest");
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [selectedPoId, setSelectedPoId] = useState<number | null>(null);
+  // The organization of the PO open in the popup (EMS Workspace only).
+  const [selectedOrgId, setSelectedOrgId] = useState<number | undefined>(undefined);
+  const openPo = (o: PurchaseOrder) => {
+    setSelectedOrgId(orgOf(o)?.id);
+    setSelectedPoId(o.id);
+  };
   const [accessOpen, setAccessOpen] = useState(false);
   const [showExport, setShowExport] = useState(false);
   const deleteMutation = useDeletePurchaseOrderMutation();
@@ -263,7 +292,8 @@ const PurchaseOrdersPage: React.FC = () => {
     if (!deleting) return;
     setDeleteError(null);
     try {
-      await deleteMutation.mutateAsync(deleting.id);
+      const target = deleting;
+      await withRowOrg(target, () => deleteMutation.mutateAsync(target.id));
     } catch (err) {
       setDeleteError(getErrorMessage(err, "Failed to delete the purchase order."));
     } finally {
@@ -279,7 +309,7 @@ const PurchaseOrdersPage: React.FC = () => {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const result = orders.filter((o) => {
+    const result = filterByOrg(orders, orgFilter).filter((o) => {
       if (statusFilter && o.status !== statusFilter) return false;
       if (typeFilter && o.purchaseType !== typeFilter) return false;
       if (projectFilter && o.project?.id !== projectFilter) return false;
@@ -295,7 +325,7 @@ const PurchaseOrdersPage: React.FC = () => {
       return dateSort === "newest" ? -diff : diff;
     });
     return result;
-  }, [orders, search, statusFilter, typeFilter, projectFilter, dateSort]);
+  }, [orders, orgFilter, search, statusFilter, typeFilter, projectFilter, dateSort]);
 
   if (ordersQuery.isLoading) {
     return (
@@ -358,6 +388,7 @@ const PurchaseOrdersPage: React.FC = () => {
                   </select>
                   <ChevronDown className="absolute -translate-y-1/2 pointer-events-none right-2.5 top-1/2 w-3.5 h-3.5 text-slate-400" />
                 </div>
+                <OrgFilterSelect value={orgFilter} onChange={setOrgFilter} />
                 <ProjectFilterDropdown projects={projects} value={projectFilter} onChange={setProjectFilter} />
                 <div className="relative">
                   <select
@@ -434,6 +465,7 @@ const PurchaseOrdersPage: React.FC = () => {
                     <thead>
                       <tr className="border-b border-slate-200 text-slate-400 text-[11px] uppercase tracking-wide">
                         <th className="px-3 py-2 font-medium text-left">PO #</th>
+                        {portalAll && <th className="px-3 py-2 font-medium text-left">Organization</th>}
                         <th className="px-3 py-2 font-medium text-left">Project</th>
                         <th className="px-3 py-2 font-medium text-left">Vendor</th>
                         <th className="px-3 py-2 font-medium text-left">Items</th>
@@ -450,10 +482,15 @@ const PurchaseOrdersPage: React.FC = () => {
                         return (
                         <tr
                           key={o.id}
-                          onClick={() => setSelectedPoId(o.id)}
+                          onClick={() => openPo(o)}
                           className="border-b border-slate-100 last:border-0 hover:bg-slate-50 cursor-pointer"
                         >
                           <td className="px-3 py-3 font-medium text-slate-800">{o.poNumber || `#${o.id}`}</td>
+                          {portalAll && (
+                            <td className="px-3 py-3">
+                              <OrgBadge org={orgOf(o)} />
+                            </td>
+                          )}
                           <td className="px-3 py-3 text-slate-600">{o.project?.name || "--"}</td>
                           <td className="px-3 py-3 text-slate-600">{o.vendor?.name || "--"}</td>
                           <td className="px-3 py-3 text-slate-600">
@@ -479,7 +516,7 @@ const PurchaseOrdersPage: React.FC = () => {
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  setSelectedPoId(o.id);
+                                  openPo(o);
                                 }}
                                 title="Edit"
                                 className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded text-slate-500 hover:bg-slate-100 hover:text-blue-900 transition-colors"
@@ -515,25 +552,33 @@ const PurchaseOrdersPage: React.FC = () => {
 
       {previewing && (
         <PdfPreviewModal
-          generate={() => generatePoPdf(previewing.id)}
+          generate={() => generatePoPdf(previewing.id, orgOf(previewing)?.id)}
           fileName={`${(previewing.poNumber || `PO-${previewing.id}`).replace(/\//g, "-")}.pdf`}
           onClose={() => setPreviewing(null)}
         />
       )}
 
       {showCreateModal && (
-        <CreatePurchaseOrderModal onClose={() => setShowCreateModal(false)} onCreated={refresh} />
+        <WithPickedOrganization
+          title="New purchase order"
+          allowed={(org) => createOrgIds.has(org.id)}
+          onCancel={() => setShowCreateModal(false)}
+        >
+          {() => <CreatePurchaseOrderModal onClose={() => setShowCreateModal(false)} onCreated={refresh} />}
+        </WithPickedOrganization>
       )}
 
       {selectedPoId != null && (
-        <PurchaseOrderDetailModal
-          poId={selectedPoId}
-          onClose={() => {
-            setSelectedPoId(null);
-            // The PO may have been edited inside the popup (project, status, items...) — reload the table.
-            void ordersQuery.refetch();
-          }}
-        />
+        <OrgScope orgId={selectedOrgId}>
+          <PurchaseOrderDetailModal
+            poId={selectedPoId}
+            onClose={() => {
+              setSelectedPoId(null);
+              // The PO may have been edited inside the popup (project, status, items...) — reload the table.
+              void ordersQuery.refetch();
+            }}
+          />
+        </OrgScope>
       )}
 
       <ConfirmationModal

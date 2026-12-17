@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { AlertCircle, ChevronDown, ClipboardList, Download, Eye, Loader2, Plus, RefreshCw, Search, ShieldCheck, Trash2 } from "lucide-react";
 import { useAuth } from "../../../context/AuthProvider";
+import { filterByOrg, OrgBadge, OrgFilterSelect, orgOf, OrgScope, useIsPortalAll, withRowOrg, WithPickedOrganization } from "../portal/orgScope";
 import ConfirmationModal from "../../../components/ConfirmationModal";
 import AccessManagementModal from "../components/AccessManagementModal";
 import PdfPreviewModal from "../components/PdfPreviewModal";
@@ -34,12 +35,15 @@ const statusOf = (r: RequisitionRecord): RequisitionStatus => (STATUS_META[r.sta
  * a row opens its form in a popup with the full details; "New Requisition" opens the same form blank.
  */
 const Requisition: React.FC = () => {
-  const { organization, user } = useAuth();
+  const { organization, organizations, user } = useAuth();
+  // EMS Workspace: rows of every organization (each tagged with its own), optionally narrowed to one.
+  const portalAll = useIsPortalAll();
+  const [orgFilter, setOrgFilter] = useState<number | "">("");
   const requisitionsQuery = useRequisitionsQuery();
   const deleteMutation = useDeleteRequisitionMutation();
   const statusMutation = useSetRequisitionStatusMutation();
   const [statusSavingId, setStatusSavingId] = useState<number | null>(null);
-  const rows = requisitionsQuery.data ?? [];
+  const rows = useMemo(() => filterByOrg(requisitionsQuery.data ?? [], orgFilter), [requisitionsQuery.data, orgFilter]);
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<RequisitionStatus | "">("");
@@ -52,11 +56,15 @@ const Requisition: React.FC = () => {
   const [accessOpen, setAccessOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const orgDetails = {
-    name: organization?.name ?? "Purchase Requisition",
-    address: organization?.address,
-    contact: organization?.contact,
-    email: organization?.email,
+  /** Letterhead for a requisition's PDF: its own organization's (in the EMS Workspace), else the current one's. */
+  const orgDetailsOf = (rec: RequisitionRecord) => {
+    const org = organizations.find((o) => o.id === orgOf(rec)?.id) ?? organization;
+    return {
+      name: org?.name ?? "Purchase Requisition",
+      address: org?.address,
+      contact: org?.contact,
+      email: org?.email,
+    };
   };
 
   const filtered = useMemo(() => {
@@ -80,7 +88,7 @@ const Requisition: React.FC = () => {
     setStatusSavingId(rec.id);
     setActionError(null);
     try {
-      await statusMutation.mutateAsync({ id: rec.id, status });
+      await withRowOrg(rec, () => statusMutation.mutateAsync({ id: rec.id, status }));
     } catch (err) {
       setActionError(getErrorMessage(err, "Failed to update the status."));
     } finally {
@@ -103,7 +111,8 @@ const Requisition: React.FC = () => {
     if (!deleting) return;
     setActionError(null);
     try {
-      await deleteMutation.mutateAsync(deleting.id);
+      const target = deleting;
+      await withRowOrg(target, () => deleteMutation.mutateAsync(target.id));
     } catch (err) {
       setActionError(getErrorMessage(err, "Failed to delete the requisition."));
     } finally {
@@ -159,6 +168,7 @@ const Requisition: React.FC = () => {
                     className="pl-8 pr-3 py-2 w-64 text-[12px] bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-blue-400 focus:bg-white transition-colors"
                   />
                 </div>
+                <OrgFilterSelect value={orgFilter} onChange={setOrgFilter} />
                 <button
                   onClick={refresh}
                   className="flex items-center justify-center w-8 h-8 transition-colors border rounded-lg text-slate-500 border-slate-200 hover:bg-slate-50"
@@ -213,6 +223,7 @@ const Requisition: React.FC = () => {
                     <thead>
                       <tr className="border-b border-slate-200 text-slate-400 text-[11px] uppercase tracking-wide">
                         <th className="px-3 py-2 font-medium text-left">Requisition No.</th>
+                        {portalAll && <th className="px-3 py-2 font-medium text-left">Organization</th>}
                         <th className="px-3 py-2 font-medium text-left">Date</th>
                         <th className="px-3 py-2 font-medium text-left">Requested By</th>
                         <th className="px-3 py-2 font-medium text-left">Project Location</th>
@@ -232,6 +243,11 @@ const Requisition: React.FC = () => {
                           className="border-b border-slate-100 last:border-0 hover:bg-slate-50 cursor-pointer"
                         >
                           <td className="px-3 py-3 font-medium text-slate-800 whitespace-nowrap">{rec.requisitionNo || `#${rec.id}`}</td>
+                          {portalAll && (
+                            <td className="px-3 py-3">
+                              <OrgBadge org={orgOf(rec)} />
+                            </td>
+                          )}
                           <td className="px-3 py-3 text-slate-600 whitespace-nowrap">{fmtDate(rec.requisitionDate)}</td>
                           <td className="px-3 py-3 text-slate-600">{rec.requestedBy || "--"}</td>
                           <td className="px-3 py-3 text-slate-600">{rec.data.projectLocation || "--"}</td>
@@ -303,17 +319,27 @@ const Requisition: React.FC = () => {
         </div>
       )}
 
-      {editing && (
-        <RequisitionFormModal
-          key={editing.record?.id ?? "new"}
-          record={editing.record}
-          onClose={() => {
-            setEditing(null);
-            // The requisition may have been created or edited in the popup — reload the table.
-            void requisitionsQuery.refetch();
-          }}
-        />
-      )}
+      {editing && (() => {
+        const form = (
+          <RequisitionFormModal
+            key={editing.record?.id ?? "new"}
+            record={editing.record}
+            onClose={() => {
+              setEditing(null);
+              // The requisition may have been created or edited in the popup — reload the table.
+              void requisitionsQuery.refetch();
+            }}
+          />
+        );
+        // In the EMS Workspace a saved requisition opens in its own organization; a new one asks which organization.
+        return editing.record ? (
+          <OrgScope orgId={orgOf(editing.record)?.id}>{form}</OrgScope>
+        ) : (
+          <WithPickedOrganization title="New requisition" onCancel={() => setEditing(null)}>
+            {() => form}
+          </WithPickedOrganization>
+        );
+      })()}
 
       <ConfirmationModal
         isOpen={!!deleting}
@@ -329,7 +355,7 @@ const Requisition: React.FC = () => {
 
       {previewing && (
         <PdfPreviewModal
-          generate={() => import("../pdf/generatePdf").then((m) => m.generateRequisitionPdf({ ...blankRequisitionForm(), ...previewing.data }, orgDetails))}
+          generate={() => import("../pdf/generatePdf").then((m) => m.generateRequisitionPdf({ ...blankRequisitionForm(), ...previewing.data }, orgDetailsOf(previewing)))}
           fileName={`Requisition-${(previewing.requisitionNo || `#${previewing.id}`).replace(/[\\/]/g, "-")}.pdf`}
           onClose={() => setPreviewing(null)}
         />

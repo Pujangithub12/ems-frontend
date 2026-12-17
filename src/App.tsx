@@ -7,6 +7,7 @@ import { AuthProvider, useAuth } from "./context/AuthProvider";
 import { NotificationSocketProvider } from "./context/NotificationSocketProvider";
 import AccessForbiddenModal from "./components/AccessForbiddenModal";
 import { setAccessForbiddenHandler } from "./api/axios";
+import { isPortalOrganization, PortalProcurementScope, procurementOrgs } from "./features/procurement/portal/orgScope";
 
 // Everything below is route-only — lazy-loaded so a first visit (almost
 // always Login, then one dashboard page) doesn't have to download every
@@ -141,11 +142,17 @@ const RequireAdmin: React.FC<{ children: React.ReactNode }> = ({ children }) => 
  * identical to RequireAdmin.
  */
 const RequireProcurementAccess: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, loading } = useAuth();
+  const { user, loading, organizations } = useAuth();
   const { organizationId } = useParams<{ organizationId: string }>();
 
   if (loading) return null;
   if (!user) return <Navigate replace to="/login" />;
+  // The EMS Workspace combines the procurement records of every organization where the user has procurement
+  // access (see features/procurement/portal/orgScope.tsx), whatever their role in the workspace itself.
+  if (isPortalOrganization(organizations, Number(organizationId))) {
+    if (procurementOrgs(organizations).length === 0) return <Navigate replace to={`/${organizationId}/dashboard`} />;
+    return <PortalProcurementScope>{children}</PortalProcurementScope>;
+  }
   if (user.role !== "admin" && user.role !== "super_admin" && user.role !== "finance") {
     return <Navigate replace to={`/${organizationId}/dashboard`} />;
   }

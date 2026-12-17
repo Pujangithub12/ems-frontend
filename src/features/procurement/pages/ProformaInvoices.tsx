@@ -30,8 +30,12 @@ import { useOrganizationPurchaseOrdersQuery } from "../hooks/usePurchaseOrder";
 import PdfPreviewModal from "../components/PdfPreviewModal";
 import { preloadPdfFonts } from "../pdf/pdfFonts";
 import type { ProformaInvoiceInput } from "../api/proformaInvoice.api";
+import { filterByOrg, OrgBadge, OrgFilterSelect, orgOf, PROCUREMENT_ROLES, useFormOrganization, useIsPortalAll, useRecordPath, withRowOrg } from "../portal/orgScope";
+import { inOrganization } from "../../../api/axios";
 
-const generatePiPdf = (id: number) => import("../pdf/generatePdf").then((m) => m.generateProformaInvoicePdf(id));
+/** `orgId`: the invoice's own organization when listed in the EMS Workspace. */
+const generatePiPdf = (id: number, orgId?: number) =>
+  import("../pdf/generatePdf").then((m) => inOrganization(orgId, () => m.generateProformaInvoicePdf(id)));
 // PDFs are drawn in the browser (see ../pdf/generatePdf.ts): warm the fonts and the (lazy) pdfkit
 // chunk in the background so "Preview PDF" opens without waiting on either.
 preloadPdfFonts();
@@ -115,7 +119,8 @@ const emptyPiItemRow: PiItemRow = { itemName: "", quantity: "1", unit: "", unitP
 const ProformaInvoicesPage: React.FC = () => {
   const organizationId = useOrganizationId();
   const navigate = useNavigate();
-  const { user, organization } = useAuth();
+  const recordPath = useRecordPath();
+  const { user, organization: authOrganization } = useAuth();
   // Finance creates and edits everything on the Procurement pages (deleting is granted separately).
   const isAdmin = user?.role === "admin" || user?.role === "super_admin" || user?.role === "finance";
 
@@ -125,22 +130,27 @@ const ProformaInvoicesPage: React.FC = () => {
   const createStandaloneMutation = useCreateStandaloneProformaInvoiceMutation();
   const updateMutation = useUpdateProformaInvoiceMutation();
 
-  const proformaInvoices = piQuery.data ?? [];
+  const allProformaInvoices = piQuery.data ?? [];
+  // EMS Workspace: the combined list can be narrowed to one organization; the form works in one organization.
+  const portalAll = useIsPortalAll();
+  const [orgFilter, setOrgFilter] = useState<number | "">("");
+  const formOrg = useFormOrganization();
+  const proformaInvoices = useMemo(() => filterByOrg(allProformaInvoices, orgFilter), [allProformaInvoices, orgFilter]);
 
   const PI_NUMBER_RE = /^PI-(\d+)$/i;
   /** Next default PI Number, shown pre-filled when opening a fresh (non-edit) form: PI-<n+1>,
    * zero-padded to at least 3 digits, where n is the highest number among existing "PI-###"
    * invoices. Mirrors ProformaInvoiceController.nextPiNumber, which is what's actually used if
    * this is left as-is (or cleared) on submit — this is just what the field shows meanwhile. */
-  const nextPiNumberSuggestion = () => {
+  const nextPiNumberSuggestion = (orgId?: number) => {
     let max = 0;
-    for (const pi of proformaInvoices) {
+    for (const pi of filterByOrg(allProformaInvoices, orgId ?? "")) {
       const match = pi.piNumber?.match(PI_NUMBER_RE);
       if (match) max = Math.max(max, parseInt(match[1]!, 10));
     }
     return `PI-${String(max + 1).padStart(3, "0")}`;
   };
-  const purchaseOrders = poQuery.data ?? [];
+  const purchaseOrders = filterByOrg(poQuery.data ?? [], formOrg.orgId ?? "");
 
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState("");
@@ -158,7 +168,8 @@ const ProformaInvoicesPage: React.FC = () => {
     if (!deleting) return;
     setDeleteError(null);
     try {
-      await deleteMutation.mutateAsync(deleting.id);
+      const target = deleting;
+      await withRowOrg(target, () => deleteMutation.mutateAsync(target.id));
       if (editingId === deleting.id) {
         resetForm();
         setShowForm(false);
@@ -230,11 +241,11 @@ const ProformaInvoicesPage: React.FC = () => {
   const [customerEmail, setCustomerEmail] = useState("");
   const [customerContact, setCustomerContact] = useState("");
   // The VENDOR box is us: prefilled from the organization's own details, editable per invoice.
-  const [vendorName, setVendorName] = useState(organization?.name ?? "");
+  const [vendorName, setVendorName] = useState(authOrganization?.name ?? "");
   const [vendorContactPerson, setVendorContactPerson] = useState("");
-  const [vendorAddress, setVendorAddress] = useState(organization?.address ?? "");
-  const [vendorEmail, setVendorEmail] = useState(organization?.email ?? "");
-  const [vendorContact, setVendorContact] = useState(organization?.contact ?? "");
+  const [vendorAddress, setVendorAddress] = useState(authOrganization?.address ?? "");
+  const [vendorEmail, setVendorEmail] = useState(authOrganization?.email ?? "");
+  const [vendorContact, setVendorContact] = useState(authOrganization?.contact ?? "");
   const [bankBeneficiaryName, setBankBeneficiaryName] = useState("");
   const [bankAccountNumber, setBankAccountNumber] = useState("");
   const [bankName, setBankName] = useState("");
@@ -249,10 +260,12 @@ const ProformaInvoicesPage: React.FC = () => {
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const resetForm = () => {
+  const resetForm = (orgId?: number) => {
+    // The letterhead defaults come from the organization the invoice is for.
+    const organization = formOrg.organizationFor(orgId) ?? authOrganization;
     setEditingId(null);
     setTargetPoId("");
-    setPiNumber(nextPiNumberSuggestion());
+    setPiNumber(nextPiNumberSuggestion(orgId));
     setPiDate("");
     setCurrency("NPR");
     setExchangeRate("1");
@@ -292,7 +305,9 @@ const ProformaInvoicesPage: React.FC = () => {
 
   const toDateInputValue = (value?: string | null) => (value ? value.slice(0, 10) : "");
 
-  const startEdit = (pi: ProformaInvoice) => {
+  const startEdit = (pi: ProformaInvoice) => formOrg.begin(orgOf(pi), "Edit proforma invoice", (orgId) => fillEdit(pi, orgId));
+  const fillEdit = (pi: ProformaInvoice, orgId?: number) => {
+    const organization = formOrg.organizationFor(orgId) ?? authOrganization;
     setEditingId(pi.id);
     setTargetPoId(pi.purchaseOrder?.id ?? "");
     setPiNumber(pi.piNumber ?? "");
@@ -463,11 +478,11 @@ const ProformaInvoicesPage: React.FC = () => {
     setFormError(null);
     try {
       if (editingId) {
-        await updateMutation.mutateAsync({ id: editingId, input });
+        await formOrg.run(() => updateMutation.mutateAsync({ id: editingId, input }));
       } else if (targetPoId) {
-        await createMutation.mutateAsync({ purchaseOrderId: targetPoId as number, input });
+        await formOrg.run(() => createMutation.mutateAsync({ purchaseOrderId: targetPoId as number, input }));
       } else {
-        await createStandaloneMutation.mutateAsync(input);
+        await formOrg.run(() => createStandaloneMutation.mutateAsync(input));
       }
       await piQuery.refetch();
       resetForm();
@@ -533,6 +548,7 @@ const ProformaInvoicesPage: React.FC = () => {
                 </select>
                 <ChevronDown className="absolute -translate-y-1/2 pointer-events-none right-2.5 top-1/2 w-3.5 h-3.5 text-slate-400" />
               </div>
+              <OrgFilterSelect value={orgFilter} onChange={setOrgFilter} />
             </div>
             <div className="flex items-center gap-2">
               <button
@@ -553,10 +569,17 @@ const ProformaInvoicesPage: React.FC = () => {
               )}
               {isAdmin && (
                 <button
-                  onClick={() => {
-                    resetForm();
-                    setShowForm(true);
-                  }}
+                  onClick={() =>
+                    formOrg.begin(
+                      null,
+                      "New proforma invoice",
+                      (orgId) => {
+                        resetForm(orgId);
+                        setShowForm(true);
+                      },
+                      (o) => PROCUREMENT_ROLES.includes(o.role),
+                    )
+                  }
                   className={primaryBtnCls}
                 >
                   <Plus size={14} /> New Proforma Invoice
@@ -842,6 +865,7 @@ const ProformaInvoicesPage: React.FC = () => {
                     <tr className="border-b border-slate-200 text-slate-400 text-[11px] uppercase tracking-wide">
                       <th className="w-8 px-3 py-2" />
                       <th className="px-3 py-2 font-medium text-left">PI Number</th>
+                      {portalAll && <th className="px-3 py-2 font-medium text-left">Organization</th>}
                       <th className="px-3 py-2 font-medium text-left">Purchase Order</th>
                       <th className="px-3 py-2 font-medium text-left">Status</th>
                       <th className="px-3 py-2 font-medium text-left">PI Date</th>
@@ -865,11 +889,16 @@ const ProformaInvoicesPage: React.FC = () => {
                               <ChevronRight size={14} className={`transition-transform ${isExpanded ? "rotate-90" : ""}`} />
                             </td>
                             <td className="px-3 py-2 font-medium text-slate-800">{pi.piNumber || `PI #${pi.id}`}</td>
+                            {portalAll && (
+                              <td className="px-3 py-2">
+                                <OrgBadge org={orgOf(pi)} />
+                              </td>
+                            )}
                             <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
                               {pi.purchaseOrder ? (
                                 <>
                                   <button
-                                    onClick={() => navigate(`/${organizationId}/purchase-orders/${pi.purchaseOrder!.id}`)}
+                                    onClick={() => navigate(recordPath(`/purchase-orders/${pi.purchaseOrder!.id}`, pi))}
                                     className="text-left text-blue-900 hover:underline"
                                   >
                                     {pi.purchaseOrder.poNumber || `PO #${pi.purchaseOrder.id}`}
@@ -933,7 +962,7 @@ const ProformaInvoicesPage: React.FC = () => {
                           {isExpanded && (
                             <tr className="border-b border-slate-100 last:border-0 bg-slate-50/60">
                               <td />
-                              <td colSpan={showActions ? 9 : 8} className="px-3 py-3">
+                              <td colSpan={(showActions ? 9 : 8) + (portalAll ? 1 : 0)} className="px-3 py-3">
                                 {pi.paymentTerms && (
                                   <p className="mb-2 text-[12px] text-slate-600">
                                     <span className="text-slate-400">Payment Terms:</span> {pi.paymentTerms}
@@ -1085,10 +1114,11 @@ const ProformaInvoicesPage: React.FC = () => {
         isLoading={deleteMutation.isPending}
       />
       {accessOpen && <AccessManagementModal page="proforma-invoices" onClose={() => setAccessOpen(false)} />}
+      {formOrg.picker}
 
       {previewPi && (
         <PdfPreviewModal
-          generate={() => generatePiPdf(previewPi.id)}
+          generate={() => generatePiPdf(previewPi.id, orgOf(previewPi)?.id)}
           fileName={`${(previewPi.piNumber || `PI-${previewPi.id}`).replace(/\//g, "-")}.pdf`}
           onClose={() => setPreviewPi(null)}
         />

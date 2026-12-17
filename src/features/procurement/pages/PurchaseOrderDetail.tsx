@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 import { useParams, useNavigate } from "react-router-dom";
 import { ArrowLeft, Loader2, AlertCircle, X, Upload, ChevronDown, Plus, Eye } from "lucide-react";
 import { useAuth } from "../../../context/AuthProvider";
+import { inOrganization } from "../../../api/axios";
+import { useListPath, useOrgScope } from "../portal/orgScope";
 import { getErrorMessage } from "../../../lib/errors";
 import PdfPreviewModal from "../components/PdfPreviewModal";
 import PoFormField from "../components/PoFormField";
@@ -42,7 +44,9 @@ import {
   type ItemRow,
 } from "../utils/poLineItems";
 
-const generatePoPdf = (id: number) => import("../pdf/generatePdf").then((m) => m.generatePurchaseOrderPdf(id));
+/** `orgId`: the PO's own organization when opened from the EMS Workspace (see portal/orgScope.tsx). */
+const generatePoPdf = (id: number, orgId?: number | null) =>
+  import("../pdf/generatePdf").then((m) => inOrganization(orgId, () => m.generatePurchaseOrderPdf(id)));
 // PDFs are drawn in the browser (see ../pdf/generatePdf.ts): warm the fonts and the (lazy) pdfkit
 // chunk in the background so "Preview PDF" opens without waiting on either.
 preloadPdfFonts();
@@ -253,8 +257,9 @@ export const PurchaseOrderDetailView: React.FC<{ poId: number; onBack: () => voi
 const PurchaseOrderDetailPage: React.FC = () => {
   const { organizationId, id } = useParams<{ organizationId: string; id: string }>();
   const navigate = useNavigate();
+  const listPath = useListPath();
   const poId = Number(id);
-  return <PurchaseOrderDetailView poId={Number.isFinite(poId) ? poId : NaN} onBack={() => navigate(`/${organizationId}/purchase-orders`)} />;
+  return <PurchaseOrderDetailView poId={Number.isFinite(poId) ? poId : NaN} onBack={() => navigate(listPath("/purchase-orders"))} />;
 };
 
 /** Where the form's Save / Cancel bar goes: the popup's fixed footer, so it stays in view however far the form
@@ -331,6 +336,8 @@ const formFromPo = (po: PurchaseOrder): OverviewForm => ({
 
 const OverviewTab: React.FC<{ po: PurchaseOrder; isAdmin: boolean; onChanged: () => Promise<void>; onBack: () => void }> = ({ po, isAdmin, onChanged, onBack }) => {
   const [previewOpen, setPreviewOpen] = useState(false);
+  const orgScope = useOrgScope();
+  const scopeOrgId = orgScope?.mode === "single" ? orgScope.org.id : null;
   const updateMutation = useUpdatePurchaseOrderMutation();
   const addItemMutation = useAddPurchaseOrderItemMutation();
   const editItemMutation = useEditPurchaseOrderItemMutation();
@@ -856,7 +863,7 @@ const OverviewTab: React.FC<{ po: PurchaseOrder; isAdmin: boolean; onChanged: ()
           <div className="flex items-center gap-2">
             {previewOpen && (
               <PdfPreviewModal
-                generate={() => generatePoPdf(po.id)}
+                generate={() => generatePoPdf(po.id, scopeOrgId)}
                 fileName={`${(po.poNumber || `PO-${po.id}`).replace(/\//g, "-")}.pdf`}
                 onClose={() => setPreviewOpen(false)}
               />

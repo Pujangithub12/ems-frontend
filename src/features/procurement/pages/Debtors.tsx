@@ -14,6 +14,7 @@ import {
 } from "../hooks/useDebtors";
 import { formatCost } from "../../../lib/currency";
 import { getErrorMessage } from "../../../lib/errors";
+import { filterByOrg, OrgBadge, OrgFilterSelect, orgOf, OrgScope, useIsPortalAll, useRecordPath, withRowOrg, WithPickedOrganization } from "../portal/orgScope";
 
 const CURRENCY_OPTIONS = ["NPR", "INR", "USD", "RMB"] as const;
 
@@ -49,11 +50,15 @@ const labelCls = "block mb-1 text-[11px] font-medium text-slate-900";
 const Debtors: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const recordPath = useRecordPath();
   const organizationId = useOrganizationId();
   const isAdmin = user?.role === "admin" || user?.role === "super_admin" || user?.role === "finance";
 
   const debtorsQuery = useDebtorsQuery();
-  const rows = debtorsQuery.data ?? [];
+  // EMS Workspace: rows of every organization (each tagged with its own), optionally narrowed to one.
+  const portalAll = useIsPortalAll();
+  const [orgFilter, setOrgFilter] = useState<number | "">("");
+  const rows = useMemo(() => filterByOrg(debtorsQuery.data ?? [], orgFilter), [debtorsQuery.data, orgFilter]);
   const deleteMutation = useDeleteDebtorMutation();
 
   const [refreshing, setRefreshing] = useState(false);
@@ -116,7 +121,7 @@ const Debtors: React.FC = () => {
     if (!window.confirm("Delete this record and its payment history? This can't be undone.")) return;
     setDeletingId(row.id);
     try {
-      await deleteMutation.mutateAsync(row.id);
+      await withRowOrg(row, () => deleteMutation.mutateAsync(row.id));
     } finally {
       setDeletingId(null);
     }
@@ -185,6 +190,7 @@ const Debtors: React.FC = () => {
                 className="pl-8 pr-3 py-2 w-64 text-[12px] bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-blue-400 focus:bg-white transition-colors"
               />
             </div>
+            <OrgFilterSelect value={orgFilter} onChange={setOrgFilter} />
             <div className="flex items-center gap-2">
               {isAdmin && (
                 <button
@@ -221,6 +227,7 @@ const Debtors: React.FC = () => {
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-[#f3f6fb]">
+                      {portalAll && <th className="px-2.5 py-3 text-[11.5px] font-semibold text-slate-700 border border-slate-200 whitespace-nowrap">Organization</th>}
                       {COLUMNS.map((c) => {
                         const active = sort.key === c.key;
                         return (
@@ -249,9 +256,14 @@ const Debtors: React.FC = () => {
                       return (
                         <tr
                           key={r.id}
-                          onClick={() => navigate(`/${organizationId}/debtors/${r.id}`)}
+                          onClick={() => navigate(recordPath(`/debtors/${r.id}`, r))}
                           className="bg-white hover:bg-blue-50/60 cursor-pointer"
                         >
+                          {portalAll && (
+                            <td className={cell}>
+                              <OrgBadge org={orgOf(r)} />
+                            </td>
+                          )}
                           <td className={`${cell} font-medium`}>{r.debtorName}</td>
                           <td className={cell}>{r.project ? r.project.name : <span className="text-slate-400">--</span>}</td>
                           <td className={cell}>{r.lcNumber || <span className="text-slate-400">--</span>}</td>
@@ -308,8 +320,21 @@ const Debtors: React.FC = () => {
         </div>
       )}
 
-      {modalOpen && <DebtorModal editingRow={editingRow} onClose={() => setModalOpen(false)} />}
-      {historyRow && <HistoryModal row={historyRow} canDelete={isAdmin} onClose={() => setHistoryId(null)} />}
+      {modalOpen &&
+        (editingRow ? (
+          <OrgScope orgId={orgOf(editingRow)?.id}>
+            <DebtorModal editingRow={editingRow} onClose={() => setModalOpen(false)} />
+          </OrgScope>
+        ) : (
+          <WithPickedOrganization title="New debtor record" onCancel={() => setModalOpen(false)}>
+            {() => <DebtorModal editingRow={null} onClose={() => setModalOpen(false)} />}
+          </WithPickedOrganization>
+        ))}
+      {historyRow && (
+        <OrgScope orgId={orgOf(historyRow)?.id}>
+          <HistoryModal row={historyRow} canDelete={isAdmin} onClose={() => setHistoryId(null)} />
+        </OrgScope>
+      )}
     </div>
   );
 };

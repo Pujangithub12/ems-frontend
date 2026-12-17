@@ -12,6 +12,7 @@ import {
   Hash,
 } from "lucide-react";
 import { useAuth } from "../../../context/AuthProvider";
+import { filterByOrg, OrgBadge, OrgFilterSelect, orgOf, OrgScope, useIsPortalAll, withRowOrg, WithPickedOrganization } from "../portal/orgScope";
 import { CatalogItem } from "../../../types";
 import { useOrganizationItemCatalogQuery, useDeleteCatalogItemMutation } from "../../inventory/hooks/useInventory";
 import { getErrorMessage } from "../../../lib/errors";
@@ -42,10 +43,16 @@ const ItemsPage: React.FC = () => {
   const { user } = useAuth();
   // Finance adds and edits here too; deleting stays with admins and super admins.
   const isAdmin = user?.role === "admin" || user?.role === "super_admin" || user?.role === "finance";
-  const canDeleteRow = user?.role === "admin" || user?.role === "super_admin";
+  // In the EMS Workspace each row follows the user's role in that row's own organization.
+  const canDeleteRow = (row: unknown) => {
+    const role = orgOf(row)?.role ?? user?.role;
+    return role === "admin" || role === "super_admin";
+  };
+  const portalAll = useIsPortalAll();
+  const [orgFilter, setOrgFilter] = useState<number | "">("");
 
   const itemsQuery = useOrganizationItemCatalogQuery();
-  const items = itemsQuery.data ?? [];
+  const items = useMemo(() => filterByOrg(itemsQuery.data ?? [], orgFilter), [itemsQuery.data, orgFilter]);
   const loading = itemsQuery.isLoading;
   const error = itemsQuery.isError
     ? getErrorMessage(itemsQuery.error, "Failed to load items.")
@@ -109,7 +116,8 @@ const ItemsPage: React.FC = () => {
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      await deleteMutation.mutateAsync(deleteTarget.id);
+      const target = deleteTarget;
+      await withRowOrg(target, () => deleteMutation.mutateAsync(target.id));
       await itemsQuery.refetch();
       setDeleteTarget(null);
     } catch (err) {
@@ -159,6 +167,7 @@ const ItemsPage: React.FC = () => {
                 className="pl-8 pr-3 py-2 w-64 text-[12px] bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-blue-400 focus:bg-white transition-colors"
               />
             </div>
+            <OrgFilterSelect value={orgFilter} onChange={setOrgFilter} />
             <div className="flex items-center gap-2">
               <button
                 onClick={refresh}
@@ -210,6 +219,7 @@ const ItemsPage: React.FC = () => {
                     <tr className="border-b border-slate-200 text-slate-400 text-[11px] uppercase tracking-wide">
                       <th className="px-3 py-2 font-medium text-left">Item Name</th>
                       <th className="px-3 py-2 font-medium text-left">Code</th>
+                      {portalAll && <th className="px-3 py-2 font-medium text-left">Organization</th>}
                       <th className="px-3 py-2 font-medium text-left">Added</th>
                       {isAdmin && <th className="px-3 py-2 font-medium text-right">Actions</th>}
                     </tr>
@@ -237,6 +247,11 @@ const ItemsPage: React.FC = () => {
                             "--"
                           )}
                         </td>
+                        {portalAll && (
+                          <td className="px-3 py-2">
+                            <OrgBadge org={orgOf(i)} />
+                          </td>
+                        )}
                         <td className="px-3 py-2 text-slate-500">{formatDate(i.createdAt)}</td>
                         {isAdmin && (
                           <td className="px-3 py-2">
@@ -248,7 +263,7 @@ const ItemsPage: React.FC = () => {
                               >
                                 <Pencil size={13} />
                               </button>
-                              {canDeleteRow && (
+                              {canDeleteRow(i) && (
                                 <button
                                   onClick={() => setDeleteTarget(i)}
                                   title="Delete"
@@ -271,7 +286,14 @@ const ItemsPage: React.FC = () => {
       )}
 
       {/* Add/Edit item modal — shared with ItemNameField's "Add new item" shortcut elsewhere in the app. */}
-      {showForm && <CatalogItemFormModal editingItem={editingItem} onClose={closeForm} onSaved={handleSaved} />}
+      {showForm &&
+        (editingItem ? (
+          <OrgScope orgId={orgOf(editingItem)?.id}><CatalogItemFormModal editingItem={editingItem} onClose={closeForm} onSaved={handleSaved} /></OrgScope>
+        ) : (
+          <WithPickedOrganization title="New item" onCancel={closeForm}>
+            {() => <CatalogItemFormModal editingItem={editingItem} onClose={closeForm} onSaved={handleSaved} />}
+          </WithPickedOrganization>
+        ))}
 
       <ConfirmationModal
         isOpen={!!deleteTarget}

@@ -8,6 +8,7 @@ import { useVendorFinanceSummaryQuery, useAddFinanceRowPaymentMutation } from ".
 import PaymentHistoryModal from "../components/PaymentHistoryModal";
 import { formatCost } from "../../../lib/currency";
 import { getErrorMessage } from "../../../lib/errors";
+import { useListPath, useRecordPath } from "../portal/orgScope";
 
 const formatDate = (value?: string | null) =>
   value ? new Date(value).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) : "--";
@@ -27,6 +28,8 @@ const SummaryCard: React.FC<{ label: string; value: string; tone?: "default" | "
 const VendorFinancePage: React.FC = () => {
   const { vendorId } = useParams<{ vendorId: string }>();
   const navigate = useNavigate();
+  const listPath = useListPath();
+  const recordPath = useRecordPath();
   const organizationId = useOrganizationId();
   const { user } = useAuth();
   const isAdmin = user?.role === "admin" || user?.role === "super_admin" || user?.role === "finance";
@@ -50,7 +53,7 @@ const VendorFinancePage: React.FC = () => {
         <AlertCircle className="w-6 h-6 text-red-600" />
         <p className="text-[13px] text-slate-600">{getErrorMessage(summaryQuery.error, "Vendor not found.")}</p>
         <button
-          onClick={() => navigate(`/${organizationId}/finance`)}
+          onClick={() => navigate(listPath("/finance"))}
           className="mt-2 px-3 py-1.5 text-[12px] font-medium text-blue-900 border border-slate-200 rounded-lg hover:bg-slate-50"
         >
           Back to Finance
@@ -66,7 +69,7 @@ const VendorFinancePage: React.FC = () => {
       <div className="flex flex-col w-full min-w-0 gap-4">
         <div className="flex items-center gap-3">
           <button
-            onClick={() => navigate(`/${organizationId}/finance`)}
+            onClick={() => navigate(listPath("/finance"))}
             className="flex items-center justify-center w-8 h-8 transition-colors border rounded-lg text-slate-500 border-slate-200 hover:bg-slate-50"
             title="Back to Finance"
           >
@@ -113,7 +116,7 @@ const VendorFinancePage: React.FC = () => {
                       <td className="px-3 py-2">
                         {r.source === "po" ? (
                           <button
-                            onClick={() => navigate(`/${organizationId}/purchase-orders/${r.poId}`)}
+                            onClick={() => navigate(recordPath(`/purchase-orders/${r.poId}`, r))}
                             className="font-medium text-blue-900 hover:underline"
                             title={r.poNumber || `#${r.poId}`}
                           >

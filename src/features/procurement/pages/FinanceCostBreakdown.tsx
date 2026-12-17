@@ -21,6 +21,8 @@ import { downloadBlob } from "../../../lib/download";
 import PaymentHistoryModal from "../components/PaymentHistoryModal";
 import ShipmentTrackingTab from "../components/ShipmentTrackingTab";
 import ExportMenu from "../components/ExportMenu";
+import { useListPath, useOrgScope } from "../portal/orgScope";
+import { inOrganization } from "../../../api/axios";
 
 type RecordsTab = "costBreakdown" | "shipmentTracking";
 
@@ -91,6 +93,7 @@ const previewRefund = (form: RowForm) => {
 const FinanceCostBreakdownPage: React.FC = () => {
   const { source, id } = useParams<{ source: string; id: string }>();
   const navigate = useNavigate();
+  const listPath = useListPath();
   const organizationId = useOrganizationId();
   const { user } = useAuth();
   const isAdmin = user?.role === "admin" || user?.role === "super_admin" || user?.role === "finance";
@@ -105,6 +108,7 @@ const FinanceCostBreakdownPage: React.FC = () => {
   const addPoItemMutation = useAddPurchaseOrderItemMutation();
   const ratesQuery = useExchangeRatesQuery();
   const overviewQuery = useFinanceOverviewQuery();
+  const orgScope = useOrgScope();
 
   // Keyed by itemId (or -1 for the single manual row). A row is editable whenever it has an
   // entry here — the top-right Edit button populates every row at once; each row can also be
@@ -148,7 +152,7 @@ const FinanceCostBreakdownPage: React.FC = () => {
         <AlertCircle className="w-6 h-6 text-red-600" />
         <p className="text-[13px] text-slate-600">{getErrorMessage(breakdownQuery.error, "Record not found.")}</p>
         <button
-          onClick={() => navigate(`/${organizationId}/finance`)}
+          onClick={() => navigate(listPath("/finance"))}
           className="mt-2 px-3 py-1.5 text-[12px] font-medium text-blue-900 border border-slate-200 rounded-lg hover:bg-slate-50"
         >
           Back to Finance
@@ -388,7 +392,8 @@ const FinanceCostBreakdownPage: React.FC = () => {
   };
 
   const exportCostBreakdownPdf = async () => {
-    const blob = await fetchCostBreakdownPdf(normalizedSource, recordId);
+    // EMS Workspace (?org=…): the record lives in that organization.
+    const blob = await inOrganization(orgScope?.mode === "single" ? orgScope.org.id : undefined, () => fetchCostBreakdownPdf(normalizedSource, recordId));
     downloadBlob(blob, `${costBreakdownFileBase}.pdf`);
   };
 
@@ -398,7 +403,7 @@ const FinanceCostBreakdownPage: React.FC = () => {
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <button
-              onClick={() => navigate(`/${organizationId}/finance`)}
+              onClick={() => navigate(listPath("/finance"))}
               className="flex items-center justify-center w-8 h-8 transition-colors border rounded-lg text-slate-500 border-slate-200 hover:bg-slate-50"
               title="Back to Finance"
             >

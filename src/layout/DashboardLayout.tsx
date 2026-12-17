@@ -51,6 +51,7 @@ import { useTasks } from "../features/tasks/hooks/useTasks";
 import { useAnnouncements } from "../features/announcements/hooks/useAnnouncements";
 import { canApprove as hierarchyCanApprove } from "../lib/hierarchyAuthority";
 import { useSidebarBadgeSeen } from "../hooks/useSidebarBadgeSeen";
+import { isPortalOrganization, procurementOrgs } from "../features/procurement/portal/orgScope";
 
 type DashboardLayoutProps = {
   children: React.ReactNode;
@@ -118,6 +119,9 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
   const { isMuted: notificationsMuted } = useNotificationMute();
   const isAdmin = user?.role === "admin" || user?.role === "super_admin";
   const isFinance = user?.role === "finance";
+  // In the EMS Workspace the Procurement menu combines every organization where the user has procurement access.
+  const hasPortalProcurement =
+    isPortalOrganization(organizations, Number(organizationIdParam)) && procurementOrgs(organizations).length > 0;
 
   const paramOrganizationId = organizationIdParam ? Number(organizationIdParam) : null;
   const isValidParamId = paramOrganizationId !== null && Number.isInteger(paramOrganizationId);
@@ -583,7 +587,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
                 // The whole Procurement dropdown (Purchase Orders, Proforma Invoices,
                 // Quotations, Vendors, Items, Finance) is available to admin/super_admin/finance
                 // (see RequireProcurementAccess in App.tsx).
-                if (!isAdmin && !isFinance) return null;
+                if (!isAdmin && !isFinance && !hasPortalProcurement) return null;
                 const vendorsItem = navItems.find((n) => n.id === "vendors")!;
                 const proformaInvoicesItem = navItems.find((n) => n.id === "proforma-invoices")!;
                 const quotationsItem = navItems.find((n) => n.id === "quotations")!;
@@ -667,7 +671,7 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
                     // The whole Procurement dropdown (Purchase Orders, Proforma Invoices,
                     // Quotations, Vendors, Items, Finance) is available to admin/super_admin/finance
                     // (see RequireProcurementAccess in App.tsx).
-                    if (!isAdmin && !isFinance) return null;
+                    if (!isAdmin && !isFinance && !hasPortalProcurement) return null;
                     const vendorsItem = navItems.find((n) => n.id === "vendors")!;
                     const proformaInvoicesItem = navItems.find((n) => n.id === "proforma-invoices")!;
                     const quotationsItem = navItems.find((n) => n.id === "quotations")!;

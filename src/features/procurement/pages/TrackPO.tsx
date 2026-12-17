@@ -22,6 +22,8 @@ import {
   X,
 } from "lucide-react";
 import { useAuth } from "../../../context/AuthProvider";
+import { inOrganization } from "../../../api/axios";
+import { filterByOrg, OrgBadge, OrgFilterSelect, orgOf, useIsPortalAll, withRowOrg, WithPickedOrganization } from "../portal/orgScope";
 import { getErrorMessage } from "../../../lib/errors";
 import { formatCost } from "../../../lib/currency";
 import ConfirmationModal from "../../../components/ConfirmationModal";
@@ -44,7 +46,9 @@ import { inputCls, labelCls, primaryBtnCls } from "../utils/poFormUi";
 import PdfPreviewModal from "../components/PdfPreviewModal";
 import { preloadPdfFonts } from "../pdf/pdfFonts";
 
-const generatePoPdf = (id: number) => import("../pdf/generatePdf").then((m) => m.generatePurchaseOrderPdf(id));
+/** `orgId`: the PO's own organization when listed in the EMS Workspace. */
+const generatePoPdf = (id: number, orgId?: number) =>
+  import("../pdf/generatePdf").then((m) => inOrganization(orgId, () => m.generatePurchaseOrderPdf(id)));
 // Warm the PDF fonts so clicking a PO number opens its PDF quickly.
 preloadPdfFonts();
 
@@ -467,12 +471,23 @@ type CellRef = { row: string; col: string };
  */
 const TrackPO: React.FC = () => {
   const query = usePoTrackingQuery();
-  const rows = useMemo(() => query.data?.rows ?? [], [query.data]);
-  const currencies = query.data?.currencies ?? [];
+  // EMS Workspace: rows of every organization (each tagged with its own), optionally narrowed to one.
+  const portalAll = useIsPortalAll();
+  const [orgFilter, setOrgFilter] = useState<number | "">("");
+  const rows = useMemo(() => filterByOrg(query.data?.rows ?? [], orgFilter), [query.data, orgFilter]);
+  // Merged across organizations in the EMS Workspace, so drop repeated codes.
+  const currencies = useMemo(() => {
+    const seen = new Set<string>();
+    return (query.data?.currencies ?? []).filter((c) => (seen.has(c.code) ? false : (seen.add(c.code), true)));
+  }, [query.data]);
   const save = useSavePoTrackingMutation();
   const remove = useDeletePoTrackingRowMutation();
   const restore = useRestorePoTrackingRowMutation();
   const canDelete = query.data?.canDelete ?? false;
+  /** Delete access is per organization: in the EMS Workspace use the row's own organization's answer. */
+  const byOrg = (query.data as { _byOrg?: { org: { id: number }; data: { canDelete?: boolean } }[] } | undefined)?._byOrg;
+  const canDeleteRow = (r: PoTrackingRow) =>
+    byOrg ? !!byOrg.find((b) => b.org.id === orgOf(r)?.id)?.data.canDelete : canDelete;
   const { user } = useAuth();
   const [accessOpen, setAccessOpen] = useState(false);
 
@@ -484,7 +499,7 @@ const TrackPO: React.FC = () => {
   const [exporting, setExporting] = useState(false);
   const [adding, setAdding] = useState(false);
   /** The PO whose PDF is open (clicking a PO number). */
-  const [pdfPo, setPdfPo] = useState<{ id: number; label: string } | null>(null);
+  const [pdfPo, setPdfPo] = useState<{ id: number; label: string; orgId?: number } | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<PoTrackingRow | null>(
     null,
@@ -595,12 +610,13 @@ const TrackPO: React.FC = () => {
     const key = `${rowKey(r)}:${field}`;
     setPending((p) => ({ ...p, [key]: parsed == null ? "" : String(parsed) }));
     setPageError(null);
-    save
-      .mutateAsync({
+    withRowOrg(r, () =>
+      save.mutateAsync({
         purchaseOrderId: r.purchaseOrderId,
         entryId: r.entryId,
         fields: { [field]: parsed },
-      })
+      }),
+    )
       .catch((err) =>
         setPageError(`${c.label}: ${getErrorMessage(err, "Failed to save.")}`),
       )
@@ -659,7 +675,7 @@ const TrackPO: React.FC = () => {
 
   const restoreRow = async (r: PoTrackingRow) => {
     try {
-      await restore.mutateAsync(r.purchaseOrderId!);
+      await withRowOrg(r, () => restore.mutateAsync(r.purchaseOrderId!));
     } catch (err) {
       setPageError(getErrorMessage(err, "Failed to restore the row."));
     }
@@ -668,10 +684,13 @@ const TrackPO: React.FC = () => {
   const deleteEntry = async () => {
     if (!confirmDelete) return;
     try {
-      await remove.mutateAsync({
-        purchaseOrderId: confirmDelete.purchaseOrderId,
-        entryId: confirmDelete.entryId,
-      });
+      const target = confirmDelete;
+      await withRowOrg(target, () =>
+        remove.mutateAsync({
+          purchaseOrderId: target.purchaseOrderId,
+          entryId: target.entryId,
+        }),
+      );
     } catch (err) {
       setPageError(getErrorMessage(err, "Failed to delete the row."));
     }
@@ -755,6 +774,7 @@ const TrackPO: React.FC = () => {
                   className="pl-8 pr-3 py-2 w-72 text-[12px] bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-blue-400 focus:bg-white transition-colors"
                 />
               </div>
+              <OrgFilterSelect value={orgFilter} onChange={setOrgFilter} />
               <div className="relative">
                 <select
                   value={statusFilter}
@@ -915,6 +935,11 @@ const TrackPO: React.FC = () => {
                       <th
                         className={`sticky top-0 left-0 z-30 w-11 min-w-[44px] bg-slate-100 ${gridCell}`}
                       />
+                      {portalAll && (
+                        <th className={`sticky top-0 z-20 bg-slate-100 px-2 py-2 font-semibold text-left text-slate-900 whitespace-nowrap ${gridCell}`}>
+                          Organization
+                        </th>
+                      )}
                       {visibleCols.map((c) => (
                         <th
                           key={c.id}
@@ -942,7 +967,7 @@ const TrackPO: React.FC = () => {
                           <td
                             className={`sticky left-0 z-10 bg-slate-100 text-center text-[11px] text-slate-700 ${gridCell}`}
                           >
-                            {canDelete ? (
+                            {canDeleteRow(r) ? (
                               <>
                                 <span className="group-hover:hidden">
                                   {i + 1}
@@ -970,6 +995,11 @@ const TrackPO: React.FC = () => {
                               i + 1
                             )}
                           </td>
+                          {portalAll && (
+                            <td className={`px-2 py-1 ${zebra} ${gridCell}`}>
+                              <OrgBadge org={orgOf(r)} />
+                            </td>
+                          )}
                           {visibleCols.map((c) => {
                             const isEditing =
                               editing?.row === key && editing.col === c.id;
@@ -1088,7 +1118,7 @@ const TrackPO: React.FC = () => {
                                     <button
                                       onClick={(e) => {
                                         e.stopPropagation();
-                                        if (r.purchaseOrderId != null) setPdfPo({ id: r.purchaseOrderId, label: poLabel(r) });
+                                        if (r.purchaseOrderId != null) setPdfPo({ id: r.purchaseOrderId, label: poLabel(r), orgId: orgOf(r)?.id });
                                       }}
                                       className="font-medium text-blue-900 hover:underline"
                                       title={`Open the purchase order PDF (${statusLabel(r.status)})`}
@@ -1128,15 +1158,19 @@ const TrackPO: React.FC = () => {
         />
       )}
       {adding && (
-        <NewEntryModal
-          scope={scope}
-          currencies={currencies}
-          onClose={() => setAdding(false)}
-        />
+        <WithPickedOrganization title="New entry" onCancel={() => setAdding(false)}>
+          {() => (
+            <NewEntryModal
+              scope={scope}
+              currencies={currencies}
+              onClose={() => setAdding(false)}
+            />
+          )}
+        </WithPickedOrganization>
       )}
       {pdfPo && (
         <PdfPreviewModal
-          generate={() => generatePoPdf(pdfPo.id)}
+          generate={() => generatePoPdf(pdfPo.id, pdfPo.orgId)}
           fileName={`${pdfPo.label.replace(/[\\/#]/g, "-").trim()}.pdf`}
           onClose={() => setPdfPo(null)}
         />

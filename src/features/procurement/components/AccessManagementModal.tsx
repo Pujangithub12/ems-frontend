@@ -3,6 +3,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, ShieldCheck, X } from "lucide-react";
 import { getErrorMessage } from "../../../lib/errors";
 import { useAuth } from "../../../context/AuthProvider";
+import { inOrganization } from "../../../api/axios";
+import { useOrgScope, WithPickedOrganization } from "../portal/orgScope";
 import { AccessInfo, AccessLevel, AccessPage, fetchAccess, saveAccess } from "../api/procurementAccess.api";
 
 type Choice = AccessLevel;
@@ -30,12 +32,15 @@ const DELETE_ONLY: AccessPage[] = ["quotations", "requisitions", "po-tracking"];
  * gives selected admins permission to EDIT any record (an admin can always edit the ones they created), and gives
  * people permission to DELETE the page's records.
  */
-const AccessManagementModal: React.FC<{
+const AccessManagementModalInner: React.FC<{
   page: AccessPage;
   onClose: () => void;
 }> = ({ page, onClose }) => {
   const queryClient = useQueryClient();
   const { user } = useAuth();
+  // In the EMS Workspace this popup is opened for one organization (see orgScope.tsx).
+  const scope = useOrgScope();
+  const scopeOrgId = scope?.mode === "single" ? scope.org.id : null;
   // A finance member manages everyone else's access, but not their own.
   const lockedId = user?.role === "finance" ? Number(user.id) : null;
   const [info, setInfo] = useState<AccessInfo | null>(null);
@@ -58,7 +63,7 @@ const AccessManagementModal: React.FC<{
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    fetchAccess(page)
+    inOrganization(scopeOrgId, () => fetchAccess(page))
       .then((data) => {
         if (!cancelled) applyInfo(data);
       })
@@ -71,7 +76,7 @@ const AccessManagementModal: React.FC<{
     return () => {
       cancelled = true;
     };
-  }, [page]);
+  }, [page, scopeOrgId]);
 
   const dirty = useMemo(() => {
     if (!info) return false;
@@ -96,7 +101,7 @@ const AccessManagementModal: React.FC<{
         const create = createGrant && m.role !== "finance" && !!canCreate[m.id];
         return level === "edit" || del || create ? [{ userId: m.id, level, canDelete: del, ...(createGrant ? { canCreate: create } : {}) }] : [];
       });
-      await saveAccess(page, grants);
+      await inOrganization(scopeOrgId, () => saveAccess(page, grants));
       // Lists and detail views are filtered by access, so make them refetch.
       void queryClient.invalidateQueries({
         predicate: (q) => q.queryKey.some((k) => typeof k === "string" && /purchaseOrder|proforma|quotation|requisition/i.test(k)),
@@ -119,7 +124,9 @@ const AccessManagementModal: React.FC<{
             <ShieldCheck size={16} className="text-blue-900" />
             <div>
               <h3 className="text-[14px] font-semibold text-slate-900">Manage Access</h3>
-              <p className="text-[11px] text-slate-500">{pageName} page</p>
+              <p className="text-[11px] text-slate-500">
+                {pageName} page{scope?.mode === "single" ? ` · ${scope.org.name}` : ""}
+              </p>
             </div>
           </div>
           <button onClick={onClose} className="p-1 rounded hover:bg-slate-100 text-slate-500" title="Close">
@@ -241,5 +248,16 @@ const AccessManagementModal: React.FC<{
     </div>
   );
 };
+
+/** In the EMS Workspace, first asks which organization's access to manage (where the user is super admin or finance). */
+const AccessManagementModal: React.FC<{ page: AccessPage; onClose: () => void }> = ({ page, onClose }) => (
+  <WithPickedOrganization
+    title={`Manage access — ${PAGE_NAME[page]}`}
+    allowed={(o) => o.role === "super_admin" || o.role === "finance"}
+    onCancel={onClose}
+  >
+    {() => <AccessManagementModalInner page={page} onClose={onClose} />}
+  </WithPickedOrganization>
+);
 
 export default AccessManagementModal;

@@ -4,6 +4,8 @@ import { Ship, Plus, Search, RefreshCw, Loader2, AlertCircle, X, Pencil, Trash2,
 import { ShipmentTrackingRecord } from "../../../types";
 import { useShipmentTrackingRecordsQuery, useDeleteShipmentTrackingRecordMutation } from "../hooks/useShipmentTracking";
 import { fetchShipmentTrackingPdf } from "../api/shipmentTracking.api";
+import { inOrganization } from "../../../api/axios";
+import { useOrgScope } from "../portal/orgScope";
 import { getErrorMessage } from "../../../lib/errors";
 import { downloadBlob } from "../../../lib/download";
 import ConfirmationModal from "../../../components/ConfirmationModal";
@@ -46,6 +48,8 @@ const sortValue = (r: ShipmentTrackingRecord, key: SortKey): string | number => 
 
 /** Shipment Tracking log — Finance page's second tab. Org-wide, admin/super_admin/finance. */
 const ShipmentTrackingTab: React.FC<{ isAdmin: boolean }> = ({ isAdmin }) => {
+  // EMS Workspace (inside a record's organization): the export goes to that organization.
+  const orgScope = useOrgScope();
   const recordsQuery = useShipmentTrackingRecordsQuery();
   const records = recordsQuery.data ?? [];
   const loading = recordsQuery.isLoading;
@@ -106,7 +110,7 @@ const ShipmentTrackingTab: React.FC<{ isAdmin: boolean }> = ({ isAdmin }) => {
    * not just the current search/sort — same scope as the Excel export would need a round trip
    * for anyway, so it's simplest to keep the PDF as the one authoritative "export everything". */
   const exportPdf = async () => {
-    const blob = await fetchShipmentTrackingPdf();
+    const blob = await inOrganization(orgScope?.mode === "single" ? orgScope.org.id : undefined, () => fetchShipmentTrackingPdf());
     downloadBlob(blob, "shipment-tracking.pdf");
   };
 

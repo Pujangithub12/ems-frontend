@@ -45,6 +45,8 @@ export type Organization = {
   logoImagePath?: string | null;
   /** The default organization, whose dashboard is the cross-organization portal. */
   isPortal?: boolean;
+  /** The signed-in user's role in this organization (from GET /workspaces). */
+  myRole?: string;
   createdAt: string;
 };
 
@@ -103,7 +105,8 @@ type AuthContextType = {
   applyOrganizationUpdate: (updated: Organization) => void;
 };
 
-const AuthContext = createContext<AuthContextType | undefined>(undefined);
+/** Exported so the EMS Workspace's procurement pages can show a record's own organization role (see orgScope.tsx). */
+export const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   children,
