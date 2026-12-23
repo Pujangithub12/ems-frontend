@@ -8,6 +8,8 @@ import {
   createProject,
   updateProject,
   deleteProject,
+  duplicateProject,
+  DuplicateProjectOptions,
   ProjectPayload,
 } from "../api/projects.api";
 
@@ -70,6 +72,17 @@ export function useDeleteProject() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => deleteProject(id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.projects(wsId) });
+    },
+  });
+}
+
+export function useDuplicateProject() {
+  const wsId = useOrganizationId();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, options }: { id: number; options: DuplicateProjectOptions }) => duplicateProject(id, options),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: queryKeys.projects(wsId) });
     },

@@ -16,7 +16,9 @@ import {
   MoreVertical,
   AlertTriangle,
   Clock3,
+  Copy,
 } from "lucide-react";
+import DuplicateProjectModal from "../components/DuplicateProjectModal";
 import ConfirmationModal from "../../../components/ConfirmationModal";
 import ErrorBanner from "../../../components/ErrorBanner";
 import { getErrorMessage } from "../../../lib/errors";
@@ -116,6 +118,7 @@ const ProjectsPage: React.FC = () => {
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [projectToDelete, setProjectToDelete] = useState<number | null>(null);
+  const [projectToDuplicate, setProjectToDuplicate] = useState<Project | null>(null);
   const [openMenuId, setOpenMenuId] = useState<number | null>(null);
   const cardMenuRef = useRef<HTMLDivElement>(null);
 
@@ -376,6 +379,17 @@ const ProjectsPage: React.FC = () => {
                       >
                         <Edit2 className="w-3.5 h-3.5 text-slate-400" />
                         Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenMenuId(null);
+                          setProjectToDuplicate(project);
+                        }}
+                        className="flex items-center w-full gap-2 px-3 py-2 text-[12px] text-left transition-colors text-slate-700 hover:bg-slate-50"
+                      >
+                        <Copy className="w-3.5 h-3.5 text-slate-400" />
+                        Duplicate
                       </button>
                       <button
                         type="button"
@@ -846,6 +860,17 @@ const ProjectsPage: React.FC = () => {
         onConfirm={confirmDeleteProject}
         message="Are you sure you want to delete this project?"
       />
+
+      {projectToDuplicate && (
+        <DuplicateProjectModal
+          project={projectToDuplicate}
+          onClose={() => setProjectToDuplicate(null)}
+          onDuplicated={(newId) => {
+            setProjectToDuplicate(null);
+            navigate(`/${organization?.id}/project/${newId}/details`);
+          }}
+        />
+      )}
     </div>
   );
 };

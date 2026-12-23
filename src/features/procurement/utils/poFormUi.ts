@@ -7,7 +7,7 @@ export const sectionCardCls = "p-4 bg-white border rounded-xl shadow-md border-s
 
 /** At the end of a field's text, ArrowRight moves focus to the next field in the same
  * [data-arrow-row] group (ArrowLeft does the same at the start, moving back) — mirrors the
- * same handler on the Site Activities and Proforma Invoices pages. Only wired onto plain text
+ * same handler on the Proforma Invoices page. Only wired onto plain text
  * inputs (no `type` attribute) since `.selectionStart`/`.setSelectionRange` throw on
  * `type="number"`/`"date"` inputs in Chrome. */
 export const handleRowArrowNav = (e: React.KeyboardEvent<HTMLInputElement>) => {

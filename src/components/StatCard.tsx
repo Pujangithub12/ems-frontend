@@ -2,8 +2,8 @@ import React from "react";
 import type { LucideIcon } from "lucide-react";
 
 /** Shared small metric tile — label, big bold value, muted sub-line, and a
- * plain colored icon in the corner. Used on the Dashboard's KPI strip and
- * Site Activities' weekly summary. Renders as a `<button>` when `onClick` is
+ * plain colored icon in the corner. Used on the Dashboard's KPI strip.
+ * Renders as a `<button>` when `onClick` is
  * given (KPI cards that navigate somewhere), otherwise a plain `<div>`
  * (read-only stats). */
 const StatCard: React.FC<{

@@ -48,6 +48,7 @@ import { useSiteVisitRequests } from "../features/approvals/hooks/useSiteVisitRe
 import { useExpenseRequests } from "../features/approvals/hooks/useExpenseRequests";
 import { useHierarchy } from "../features/hierarchy/hooks/useHierarchy";
 import { useTasks } from "../features/tasks/hooks/useTasks";
+import { useProject } from "../features/projects/hooks/useProjects";
 import { useAnnouncements } from "../features/announcements/hooks/useAnnouncements";
 import { canApprove as hierarchyCanApprove } from "../lib/hierarchyAuthority";
 import { useSidebarBadgeSeen } from "../hooks/useSidebarBadgeSeen";
@@ -95,6 +96,11 @@ const Avatar: React.FC<{ name: string; size?: number; dark?: boolean }> = ({
 const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
   const { user, logout, loading, organization, organizations, selectOrganization } = useAuth();
   const location = useLocation();
+  // Nested project details route (/:organizationId/project/:id/details): the top bar shows the project's name.
+  // Same query (and cache entry) the project page itself loads, so the name shows without an extra request.
+  const projectDetailsMatch = /^\/[^/]+\/project\/([^/]+)\/details/.exec(location.pathname);
+  const isProjectDetails = !!projectDetailsMatch;
+  const { data: openProject } = useProject(projectDetailsMatch?.[1]);
   const navigate = useNavigate();
   const { organizationId: organizationIdParam } = useParams<{ organizationId: string }>();
   const sortedOrganizations = React.useMemo(
@@ -420,12 +426,6 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
       id: "plant-report",
     },
     {
-      path: `${prefix}/site-activities`,
-      label: "Site Activities",
-      icon: ClipboardList,
-      id: "site-activities",
-    },
-    {
       path: `${prefix}/purchase`,
       label: "Purchases",
       icon: Receipt,
@@ -458,9 +458,8 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
     reports.find((item) => item.path === location.pathname)?.label ||
     system.find((item) => item.path === location.pathname)?.label ||
     "Dashboard";
-  // Nested project details route (/:organizationId/project/:id/details) has no
-  // exact navItems match, so it falls through to a breadcrumb instead of a title.
-  const isProjectDetails = /^\/[^/]+\/project\/[^/]+\/details/.test(location.pathname);
+  // The nested project details route has no exact navItems match, so it shows a breadcrumb instead of a title
+  // (isProjectDetails, near the top).
 
   // One-line blurb shown under the page title in the topbar — previously just
   // repeated currentTitle verbatim (e.g. "Tasks" under "Tasks").
@@ -470,7 +469,6 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
     inventory: "Material stock, receipts and usage, per project",
     "plant-report": "Daily boiler/plant operations log and monthly summary",
     purchase: "Manage all purchase orders, bills and payments",
-    "site-activities": "Daily site progress report — work activities, equipment, manpower and photos",
     procurement: "Purchase requests across all your projects",
     "purchase-orders": "Purchase orders across all your projects",
     vendors: "Suppliers and vendors across all your projects",
@@ -752,7 +750,9 @@ const DashboardLayout: React.FC<DashboardLayoutProps> = ({ children }) => {
                   Projects
                 </Link>
                 <span className="text-slate-300">/</span>
-                <span>Project Details</span>
+                <span className="truncate" title={openProject?.name}>
+                  {openProject?.name ?? "Project Details"}
+                </span>
               </h1>
             ) : (
               <h1 className="font-semibold leading-tight truncate text-[17px] text-slate-900">

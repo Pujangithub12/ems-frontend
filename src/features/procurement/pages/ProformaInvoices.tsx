@@ -70,8 +70,8 @@ const primaryBtnCls = "flex items-center gap-2 px-4 py-2 text-[12px] font-medium
 const sectionCardCls = "p-4 bg-white border rounded-xl shadow-md border-slate-200";
 
 /** At the end of a field's text, ArrowRight moves focus to the next field in the same
- * [data-arrow-row] group (ArrowLeft does the same at the start, moving back) — mirrors the
- * Site Activities page's handleRowArrowNav. Only wired onto plain text inputs (no `type`
+ * [data-arrow-row] group (ArrowLeft does the same at the start, moving back).
+ * Only wired onto plain text inputs (no `type`
  * attribute) since `.selectionStart`/`.setSelectionRange` throw on `type="number"`/`"date"`
  * inputs in Chrome. */
 const handleRowArrowNav = (e: React.KeyboardEvent<HTMLInputElement>) => {

@@ -1,15 +1,17 @@
 import React, { useState } from "react";
-import { ShieldCheck, Users as UsersIcon, Building2 } from "lucide-react";
+import { ShieldCheck, Users as UsersIcon, Building2, Plug } from "lucide-react";
 import OrganizationTab from "../components/OrganizationTab";
 import MembersTab from "../components/MembersTab";
 import RolesPermissionsTab from "../components/RolesPermissionsTab";
+import ClaudeConnectorTab from "../components/ClaudeConnectorTab";
 
-type Tab = "organization" | "members" | "roles";
+type Tab = "organization" | "members" | "roles" | "claude";
 
 const TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
   { id: "roles", label: "Roles & Permissions", icon: ShieldCheck },
   { id: "members", label: "Members", icon: UsersIcon },
   { id: "organization", label: "Organization", icon: Building2 },
+  { id: "claude", label: "Claude connector", icon: Plug },
 ];
 
 const Settings: React.FC = () => {
@@ -51,6 +53,8 @@ const Settings: React.FC = () => {
       {activeTab === "members" && <MembersTab />}
 
       {activeTab === "roles" && <RolesPermissionsTab />}
+
+      {activeTab === "claude" && <ClaudeConnectorTab />}
     </div>
   );
 };

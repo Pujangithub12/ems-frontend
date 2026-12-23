@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Upload, AlertCircle, CloudUpload, Check, Download, Loader2, X } from "lucide-react";
+import { Upload, AlertCircle, CloudUpload, Check, ChevronDown, Download, FileSpreadsheet, FileText, Loader2, X } from "lucide-react";
 import * as XLSX from "xlsx";
 
 import { ScheduleRow, ScheduleStatus, STATUS_META } from "../../schema/schedule.types";
@@ -13,6 +13,9 @@ import {
 } from "../../utils/predecessorTokens";
 import { computeCriticalPath } from "../../utils/criticalPath";
 import GanttPlanner from "../../gantt/GanttPlanner";
+import { scheduleToMsProjectXml } from "../../gantt/msProjectXml";
+import { useProject } from "../../hooks/useProjects";
+import { downloadBlob } from "../../../../lib/download";
 import {
   type Dep,
   type PTask,
@@ -609,6 +612,25 @@ const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onSc
     XLSX.writeFile(workbook, `schedule-${projectId}.xlsx`);
   };
 
+  // Microsoft Project XML (opens in Project via File → Open; see gantt/msProjectXml.ts for how dates map).
+  const projectName = useProject(projectId).data?.name || `Project ${projectId}`;
+  const handleExportMsProject = () => {
+    const xml = scheduleToMsProjectXml(tasks, projectName);
+    const safeName = projectName.replace(/[\\/:*?"<>|]+/g, "-").trim() || `project-${projectId}`;
+    downloadBlob(new Blob([xml], { type: "application/xml" }), `${safeName} - schedule.xml`);
+  };
+
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!exportMenuOpen) return;
+    const close = (e: MouseEvent) => {
+      if (!exportMenuRef.current?.contains(e.target as Node)) setExportMenuOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    return () => document.removeEventListener("mousedown", close);
+  }, [exportMenuOpen]);
+
   // ---- Toolbar extras (placed inside the planner's own toolbar) -----------------
   const toolbarExtra = (
     <div className="gp-group">
@@ -630,9 +652,43 @@ const ProjectScheduleTab: React.FC<ProjectScheduleTabProps> = ({ projectId, onSc
           <Upload className="w-3.5 h-3.5" /> Upload Excel
         </button>
       )}
-      <button className="btn small ghost" onClick={handleExport}>
-        <Download className="w-3.5 h-3.5" /> Export
-      </button>
+      <div className="relative" ref={exportMenuRef}>
+        <button className="btn small ghost" onClick={() => setExportMenuOpen((o) => !o)} aria-haspopup="menu" aria-expanded={exportMenuOpen}>
+          <Download className="w-3.5 h-3.5" /> Export <ChevronDown className="w-3 h-3" />
+        </button>
+        {exportMenuOpen && (
+          <div role="menu" className="absolute right-0 z-50 mt-1 overflow-hidden bg-white border rounded-lg shadow-lg w-60 border-slate-200">
+            <button
+              role="menuitem"
+              onClick={() => {
+                setExportMenuOpen(false);
+                handleExport();
+              }}
+              className="flex items-start w-full gap-2.5 px-3 py-2 text-left hover:bg-slate-50"
+            >
+              <FileSpreadsheet className="w-4 h-4 mt-0.5 text-emerald-700 shrink-0" />
+              <span>
+                <span className="block text-[12.5px] text-slate-800">Excel (.xlsx)</span>
+                <span className="block text-[11px] text-slate-500">Can be uploaded back into EMS</span>
+              </span>
+            </button>
+            <button
+              role="menuitem"
+              onClick={() => {
+                setExportMenuOpen(false);
+                handleExportMsProject();
+              }}
+              className="flex items-start w-full gap-2.5 px-3 py-2 text-left hover:bg-slate-50"
+            >
+              <FileText className="w-4 h-4 mt-0.5 text-blue-800 shrink-0" />
+              <span>
+                <span className="block text-[12.5px] text-slate-800">Microsoft Project (.xml)</span>
+                <span className="block text-[11px] text-slate-500">Open in Project, then save as .mpp</span>
+              </span>
+            </button>
+          </div>
+        )}
+      </div>
       {fileName && <span className="gp-save-state" title={fileName}>{fileName.length > 24 ? `${fileName.slice(0, 22)}…` : fileName}</span>}
       {canEditSchedule && saveStatus !== "idle" && (
         <span className={`gp-save-state ${saveStatus === "error" ? "err" : ""}`}>

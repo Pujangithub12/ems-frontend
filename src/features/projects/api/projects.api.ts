@@ -91,6 +91,14 @@ export async function createProject(payload: ProjectPayload): Promise<void> {
   await api.post("/api/projects", payload);
 }
 
+export type DuplicateProjectOptions = { name: string; includeTeam: boolean; includeTasks: boolean; includeSchedule: boolean };
+
+/** POST /api/projects/:id/duplicate — returns the new project's id. */
+export async function duplicateProject(id: number, options: DuplicateProjectOptions): Promise<number> {
+  const res = await api.post<{ project: { id: number } }>(`/api/projects/${id}/duplicate`, options);
+  return res.data.project.id;
+}
+
 /** PUT /api/projects/:id */
 export async function updateProject(id: number, payload: ProjectPayload): Promise<void> {
   await api.put(`/api/projects/${id}`, payload);
