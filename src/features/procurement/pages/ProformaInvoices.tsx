@@ -384,32 +384,20 @@ const ProformaInvoicesPage: React.FC = () => {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
-    // Things the invoice can't be saved without.
-    const blocking: string[] = [];
-    if (!editingId && !customerName.trim()) blocking.push("Customer name");
+    // No field is mandatory: any line with something typed into it is saved (a blank or invalid
+    // quantity falls back to the backend default of 1); completely empty lines are skipped.
     const payloadItems = [];
-    let namedItems = 0;
     for (const row of items) {
-      if (!row.itemName.trim()) continue;
-      namedItems++;
+      if (!row.itemName.trim() && !row.unit.trim() && !row.unitPrice.trim() && !row.hsnCode.trim()) continue;
       const quantity = parseFloat(row.quantity);
-      if (!Number.isFinite(quantity) || quantity <= 0) {
-        blocking.push(`A valid quantity for item "${row.itemName.trim()}"`);
-        continue;
-      }
       payloadItems.push({
         itemName: row.itemName.trim(),
-        quantity,
+        quantity: Number.isFinite(quantity) && quantity > 0 ? quantity : undefined,
         unit: row.unit.trim() || undefined,
         unitPrice: numOrUndef(row.unitPrice),
         hsnCode: row.hsnCode.trim() || undefined,
         taxable: row.taxable,
       });
-    }
-    if (namedItems === 0) blocking.push("At least one item");
-    if (blocking.length > 0) {
-      setMissingInfo({ blocking, optional: [] });
-      return;
     }
 
     // Editing: send null for a cleared field (undefined is dropped from the JSON, leaving the old value in place).
