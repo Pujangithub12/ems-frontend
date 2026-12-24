@@ -43,6 +43,7 @@ interface ProformaInvoiceInputBase {
   placeOfDischarge?: string;
   modeOfShipment?: string;
   notes?: string;
+  amountInWords?: string;
   items?: ProformaInvoiceItemInput[];
 }
 

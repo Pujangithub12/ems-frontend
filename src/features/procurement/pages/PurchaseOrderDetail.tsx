@@ -12,6 +12,7 @@ import PoLineItemRow from "../components/PoLineItemRow";
 import PoSpecTablesEditor, { specTablesFromPo, type SpecTableForm } from "../components/PoSpecTablesEditor";
 import { useColumnWidths } from "../hooks/useColumnWidths";
 import { preloadPdfFonts } from "../pdf/pdfFonts";
+import { amountToWords } from "../pdf/numberToWords";
 import { toNumber } from "../../../lib/currency";
 import { PurchaseOrder, PurchaseOrderStatus, PurchaseType } from "../../../types";
 import {
@@ -313,6 +314,8 @@ type OverviewForm = {
   customerEmail: string;
   customerPhone: string;
   currency: string;
+  /** "" = use the auto-generated text (from the grand total). */
+  amountInWords: string;
 };
 
 const formFromPo = (po: PurchaseOrder): OverviewForm => ({
@@ -332,6 +335,7 @@ const formFromPo = (po: PurchaseOrder): OverviewForm => ({
   customerPhone: po.customerPhone || "",
   // NPR is the default currency until another one is typed.
   currency: (po.currency || "NPR").toUpperCase(),
+  amountInWords: po.amountInWords || "",
 });
 
 const OverviewTab: React.FC<{ po: PurchaseOrder; isAdmin: boolean; onChanged: () => Promise<void>; onBack: () => void }> = ({ po, isAdmin, onChanged, onBack }) => {
@@ -680,6 +684,9 @@ const OverviewTab: React.FC<{ po: PurchaseOrder; isAdmin: boolean; onChanged: ()
           customerEmail: form.customerEmail.trim() || null,
           customerPhone: form.customerPhone.trim() || null,
           currency: form.currency.trim().toUpperCase() || "NPR",
+          // Only store the text when it differs from the auto-generated one, so an untouched field
+          // keeps following the totals.
+          amountInWords: form.amountInWords.trim() && form.amountInWords.trim() !== autoAmountWords ? form.amountInWords.trim() : null,
           specTables: specTables.map((t) => ({
             title: t.title.trim(),
             columns: t.columns.map((c) => c.trim()),
@@ -734,6 +741,9 @@ const OverviewTab: React.FC<{ po: PurchaseOrder; isAdmin: boolean; onChanged: ()
   const taxableTotal = useMemo(() => rows.reduce((sum, r) => (r.taxable ? sum + rowTotal(r) : sum), 0), [rows]);
   const vatAmount = vatPct > 0 ? taxableTotal * (vatPct / 100) : 0;
   const grandTotal = itemsTotal + vatAmount;
+  // Same text the PDF prints when nothing has been typed in (see pdf/purchaseOrderPdf.ts).
+  const autoAmountWords = `${amountToWords(grandTotal, form.currency.trim() || "NPR")}.`;
+  const amountWordsEdited = !!form.amountInWords.trim() && form.amountInWords.trim() !== autoAmountWords;
   const lastRowKey = rows.length ? rows[rows.length - 1]!.key : null;
   const fieldsDisabled = !isAdmin;
 
@@ -901,6 +911,26 @@ const OverviewTab: React.FC<{ po: PurchaseOrder; isAdmin: boolean; onChanged: ()
             arrowNav
             placeholder="e.g. Indian Rupees — used in the PDF's Amount in Words line"
           />
+          <div className="sm:col-span-2 lg:col-span-3">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="po-amount-in-words" className={labelCls}>
+                Amount in Words {amountWordsEdited ? "(edited)" : "(auto)"}
+              </label>
+              {amountWordsEdited && !fieldsDisabled && (
+                <button type="button" onClick={() => setField("amountInWords", "")} className="text-[11px] font-medium text-blue-600 hover:underline">
+                  Reset to auto
+                </button>
+              )}
+            </div>
+            <textarea
+              id="po-amount-in-words"
+              rows={2}
+              value={form.amountInWords || autoAmountWords}
+              onChange={(e) => setField("amountInWords", e.target.value)}
+              disabled={fieldsDisabled}
+              className={`${inputCls} resize-none`}
+            />
+          </div>
           <PoFormField label="Payment Terms" name="paymentTerms" value={form.paymentTerms} onField={setField} disabled={fieldsDisabled} multiline rows={5} wrapperClass="sm:col-span-2 lg:col-span-3" />
           <PoFormField label="Notes" name="terms" value={form.terms} onField={setField} disabled={fieldsDisabled} multiline rows={5} wrapperClass="sm:col-span-2 lg:col-span-3" />
         </div>

@@ -110,6 +110,8 @@ export interface PurchaseOrderInput {
   customerEmail?: string | null;
   customerPhone?: string | null;
   currency?: string;
+  /** Edited "Amount in Words" text — null = generate it from the grand total. */
+  amountInWords?: string | null;
   purchaseType?: PurchaseType;
   status?: PurchaseOrderStatus;
   items?: { id: number; hsnCode?: string | null }[];

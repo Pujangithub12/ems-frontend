@@ -319,6 +319,8 @@ export type ProformaInvoice = {
   placeOfDischarge?: string | null;
   modeOfShipment?: string | null;
   notes?: string | null;
+  /** Edited "Amount in words" text — null = generated from the grand total. */
+  amountInWords?: string | null;
   items: ProformaInvoiceItem[];
   /** Only present when fetched from the org-wide Proforma Invoices list (not when embedded in PurchaseOrder.proformaInvoices). Null for a standalone PI created without a purchase order. */
   purchaseOrder?: { id: number; poNumber?: string | null; vendor?: Vendor | null; project?: { id: number; name: string } | null } | null;
@@ -513,6 +515,8 @@ export type PurchaseOrder = {
   customerPhone?: string | null;
   /** Currency label for the PDF's "Amount in Words" line (e.g. "Indian Rupees", "US Dollar") — falls back to "Rupees" when unset. */
   currency?: string | null;
+  /** Edited "Amount in Words" text for the PDF — null = generated from the grand total. */
+  amountInWords?: string | null;
   purchaseType: PurchaseType;
   status: PurchaseOrderStatus;
   createdBy?: { id: number; fullName: string } | null;

@@ -29,6 +29,7 @@ import { useAllProformaInvoicesQuery, useCreateProformaInvoiceMutation, useCreat
 import { useOrganizationPurchaseOrdersQuery } from "../hooks/usePurchaseOrder";
 import PdfPreviewModal from "../components/PdfPreviewModal";
 import { preloadPdfFonts } from "../pdf/pdfFonts";
+import { amountToWords } from "../pdf/numberToWords";
 import type { ProformaInvoiceInput } from "../api/proformaInvoice.api";
 import { filterByOrg, OrgBadge, OrgFilterSelect, orgOf, PROCUREMENT_ROLES, useFormOrganization, useIsPortalAll, useRecordPath, withRowOrg } from "../portal/orgScope";
 import { inOrganization } from "../../../api/axios";
@@ -257,6 +258,23 @@ const ProformaInvoicesPage: React.FC = () => {
   const [modeOfShipment, setModeOfShipment] = useState("");
   const [notes, setNotes] = useState("");
   const [items, setItems] = useState<PiItemRow[]>([{ ...emptyPiItemRow }]);
+  /** "" = use the auto-generated text (from the grand total). */
+  const [amountInWords, setAmountInWords] = useState("");
+  // Same grand total + wording the PI PDF prints (see pdf/proformaInvoicePdf.ts): VAT at Tax % (13 when
+  // blank) on ticked lines only, and a blank/invalid quantity counts as 1 (the backend default).
+  const autoAmountWords = useMemo(() => {
+    let taxable = 0;
+    let nonTaxable = 0;
+    for (const row of items) {
+      const qty = parseFloat(row.quantity);
+      const amount = (parseFloat(row.unitPrice) || 0) * (Number.isFinite(qty) && qty > 0 ? qty : 1);
+      if (row.taxable) taxable += amount;
+      else nonTaxable += amount;
+    }
+    const pct = parseFloat(taxPercent) || 13;
+    return `${amountToWords(nonTaxable + taxable * (1 + pct / 100), currency.trim() || "Rupees")}.`;
+  }, [items, taxPercent, currency]);
+  const amountWordsEdited = !!amountInWords.trim() && amountInWords.trim() !== autoAmountWords;
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -294,6 +312,7 @@ const ProformaInvoicesPage: React.FC = () => {
     setPlaceOfDischarge("");
     setModeOfShipment("");
     setNotes("");
+    setAmountInWords("");
     setItems([{ ...emptyPiItemRow }]);
     setFormError(null);
   };
@@ -339,6 +358,7 @@ const ProformaInvoicesPage: React.FC = () => {
     setPlaceOfDischarge(pi.placeOfDischarge ?? "");
     setModeOfShipment(pi.modeOfShipment ?? "");
     setNotes(pi.notes ?? "");
+    setAmountInWords(pi.amountInWords ?? "");
     setItems(
       pi.items.length > 0
         ? pi.items.map((item) => ({
@@ -432,6 +452,8 @@ const ProformaInvoicesPage: React.FC = () => {
       placeOfDischarge: placeOfDischarge.trim() || blank,
       modeOfShipment: modeOfShipment.trim() || blank,
       notes: notes.trim() || blank,
+      // Only stored when it differs from the auto text, so an untouched field keeps following the totals.
+      amountInWords: amountWordsEdited ? amountInWords.trim() : blank,
       items: payloadItems,
     };
 
@@ -796,6 +818,23 @@ const ProformaInvoicesPage: React.FC = () => {
                 <div>
                   <label className={labelCls}>Notes</label>
                   <textarea value={notes} onChange={(e) => setNotes(e.target.value)} className={inputCls} rows={4} placeholder="Optional" />
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className={labelCls}>Amount in Words {amountWordsEdited ? "(edited)" : "(auto)"}</label>
+                    {amountWordsEdited && (
+                      <button type="button" onClick={() => setAmountInWords("")} className="text-[11px] font-medium text-blue-600 hover:underline">
+                        Reset to auto
+                      </button>
+                    )}
+                  </div>
+                  <textarea
+                    value={amountInWords || autoAmountWords}
+                    onChange={(e) => setAmountInWords(e.target.value)}
+                    className={inputCls}
+                    rows={2}
+                  />
                 </div>
 
               </form>
